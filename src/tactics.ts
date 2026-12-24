@@ -3,7 +3,7 @@ import type { Board } from 'chessops/board';
 import type { Position } from 'chessops/chess';
 import { SquareSet } from 'chessops/squareSet';
 import type { Color, NormalMove, Role, Square } from 'chessops/types';
-import { makeSquare, opposite, squareFile } from 'chessops/util';
+import { makeSquare, makeUci, opposite, parseUci, squareFile, squareRank } from 'chessops/util';
 
 export const VALUE: Record<Role, number> = {
   pawn: 1,
@@ -163,6 +163,31 @@ export function threatenedTactics(pos: Position): { move: NormalMove; tactic: Ta
       }
     }
   return found.sort((a, b) => b.prize - a.prize).slice(0, 2);
+}
+
+/** The best capture of each piece the side that just moved would win material by taking next. */
+function threatenedCaptures(pos: Position): NormalMove[] {
+  if (pos.isCheck()) return [];
+  const { board, turn } = pos;
+  const by = opposite(turn);
+  return hangingPieces(board)
+    .filter((to) => board.getColor(to) === turn)
+    .map((to) => {
+      const gain = (from: Square) => exchange(board, to, by, from);
+      const value = (from: Square) => VALUE[board.getRole(from)!];
+      const [from] = [...attackersOf(board, to, by)].sort(
+        (a, b) => gain(b) - gain(a) || value(a) - value(b),
+      );
+      const promotes = board.getRole(from) === 'pawn' && [0, 7].includes(squareRank(to));
+      return promotes ? { from, to, promotion: 'queen' } : { from, to };
+    });
+}
+
+/** Everything the side that just moved threatens, including the engine's idea if it has one. */
+export function threats(pos: Position, engine?: string): NormalMove[] {
+  const moves = [...threatenedTactics(pos).map((t) => t.move), ...threatenedCaptures(pos)];
+  if (engine) moves.push(parseUci(engine) as NormalMove);
+  return [...new Map(moves.map((move) => [makeUci(move), move])).values()];
 }
 
 export function describe(board: Board, t: Tactic): string {

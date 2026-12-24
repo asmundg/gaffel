@@ -1,10 +1,10 @@
 import type { DrawShape } from '@lichess-org/chessground/draw';
 import type { Chess } from 'chessops/chess';
 import type { Color, Square } from 'chessops/types';
-import { makeUci, opposite, parseSquare, squareFile, squareRank } from 'chessops/util';
+import { opposite, parseSquare, squareFile, squareRank } from 'chessops/util';
 import { layOut, type Arrow, type Point } from './arrows.ts';
 import type { Analysis, Layer } from './room.ts';
-import { attackersOf, findTactics, hangingPieces, threatenedTactics, VALUE } from './tactics.ts';
+import { attackersOf, findTactics, hangingPieces, threats, VALUE } from './tactics.ts';
 
 type Style = { color: string; opacity: number; width: number };
 
@@ -74,11 +74,9 @@ export function buildShapes(
       .map((line, i) => uciArrow(line.pv[0], `best${i + 1}` as StyledArrow['style']))
       .reverse()
       .forEach((s) => arrows.push(s));
-  if (layers.threats) {
-    const moves = new Set(threatenedTactics(pos).map((t) => makeUci(t.move)));
-    if (analysis?.threat) moves.add(analysis.threat);
-    for (const uci of moves) arrows.push(uciArrow(uci, 'threat'));
-  }
+  if (layers.threats)
+    for (const { from, to } of threats(pos, analysis?.threat))
+      arrows.push({ from, to, style: 'threat' });
   if (layers.tactics)
     for (const t of findTactics(board)) {
       // A pin or skewer is one line through both pieces. A fork fans out.

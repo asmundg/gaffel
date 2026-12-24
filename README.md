@@ -39,8 +39,8 @@ press Draw first on a touch screen.
 - Every browser runs its own Stockfish, so numbers can differ slightly between screens.
 - `src/tactics.ts` finds forks, pins, skewers and hanging pieces from the board alone, by looking
   along lines and playing out captures on one square.
-- Red threat arrows come from two places: Stockfish's best move if the side to move passed, and
-  forks and skewers the opponent could play next.
+- Red threat arrows show what the opponent could do next: captures that win material, forks and
+  skewers, and Stockfish's best move if the side to move passed.
 - `database.rules.json` limits what a room can hold, and stops rooms from being listed or deleted.
 - The rules can't judge chess, so each browser ignores everything after an illegal move.
 

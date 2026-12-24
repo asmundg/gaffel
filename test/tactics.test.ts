@@ -10,6 +10,7 @@ import {
   exchange,
   findTactics,
   hangingPieces,
+  threats,
   tacticsCreatedBy,
   threatenedTactics,
 } from '../src/tactics.ts';
@@ -88,4 +89,17 @@ test('forks the opponent could play next', () => {
   assert.deepEqual(threats('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'), []);
   // In check there is no free move to imagine.
   assert.deepEqual(threats('4k3/8/8/8/8/8/2n5/R3K3 w - - 0 1'), []);
+});
+
+test('captures the opponent could win material with next', () => {
+  const found = (fen: string, engine?: string) =>
+    threats(position(fen), engine).map(makeUci).sort();
+  // 1. e4 e5 2. Nf3 attacks the pawn, and 2... Nc6 guards it.
+  const attacked = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2';
+  assert.deepEqual(found(attacked), ['f3e5']);
+  assert.deepEqual(found(attacked, 'f3e5'), ['f3e5']);
+  assert.deepEqual(found(attacked, 'd2d4'), ['d2d4', 'f3e5']);
+  assert.deepEqual(found('r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 2 3'), []);
+  // The pawn takes rather than the queen, and it promotes.
+  assert.deepEqual(found('1r5k/P7/8/8/8/1Q6/8/K7 b - - 0 1'), ['a7b8q']);
 });

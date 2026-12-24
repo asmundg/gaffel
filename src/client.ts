@@ -5,7 +5,7 @@ import type { Chess } from 'chessops/chess';
 import { chessgroundDests, chessgroundMove } from 'chessops/compat';
 import { makeSan, makeSanVariation } from 'chessops/san';
 import type { Color, Move, NormalMove, Square } from 'chessops/types';
-import { makeUci, opposite, parseSquare, parseUci, squareRank } from 'chessops/util';
+import { opposite, parseSquare, parseUci, squareRank } from 'chessops/util';
 import { createRoom, joinRoom, type RoomLink } from './backend.ts';
 import { Engine } from './engine.ts';
 import {
@@ -24,7 +24,7 @@ import {
   findTactics,
   hangingPieces,
   tacticsCreatedBy,
-  threatenedTactics,
+  threats,
   VALUE,
 } from './tactics.ts';
 
@@ -136,9 +136,7 @@ function renderNotes(pos: Chess) {
   if (layers.threats) {
     const free = pos.clone();
     free.turn = opposite(pos.turn);
-    const moves = new Map(threatenedTactics(pos).map((t) => [makeUci(t.move), t.move]));
-    if (analysis?.threat) moves.set(analysis.threat, parseUci(analysis.threat) as NormalMove);
-    for (const move of moves.values())
+    for (const move of threats(pos, analysis?.threat))
       notes.push(`Threat: ${makeSan(free, move)}${consequence(free, move)}`);
   }
   if (layers.best && analysis?.lines[0]) {
