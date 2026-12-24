@@ -1,0 +1,7 @@
+public/engine/
+public/pieces/
+public/client.js
+public/client.js.map
+package-lock.json
+puzzles.json
+public/chessground.base.css

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chessroom</title>
+    <link rel="icon" href="/pieces/wN.svg" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main>
+      <div id="eval" aria-label="Evaluation">
+        <div id="eval-white"></div>
+        <span id="eval-text">…</span>
+      </div>
+      <div id="board"></div>
+      <aside>
+        <header>
+          <strong id="turn"></strong>
+          <span id="status" role="status">Connecting…</span>
+        </header>
+        <section>
+          <h2>What's going on</h2>
+          <ul id="notes"></ul>
+          <ol id="lines"></ol>
+          <p>Material: <span id="material"></span></p>
+        </section>
+        <section>
+          <h2>Show</h2>
+          <div id="layers"></div>
+          <p class="hint">
+            With attackers/defenders on, click a piece to see who attacks and guards it.
+          </p>
+        </section>
+        <section>
+          <h2>Moves</h2>
+          <ul id="moves"></ul>
+          <div class="row">
+            <button id="back" class="teacher-only" aria-label="Back">◀</button>
+            <button id="forward" class="teacher-only" aria-label="Forward">▶</button>
+            <button id="flip">Flip board</button>
+          </div>
+        </section>
+        <section class="teacher-only">
+          <h2>Class</h2>
+          <label><input type="checkbox" id="students-move" /> Students can move pieces</label>
+          <div class="row">
+            <input type="text" id="student-link" readonly aria-label="Student link" />
+            <button id="copy">Copy student link</button>
+          </div>
+          <form id="load" class="row">
+            <input type="text" id="fen" placeholder="Paste a FEN" aria-label="FEN" required />
+            <button>Load</button>
+          </form>
+        </section>
+        <p class="hint" id="fen-text"></p>
+      </aside>
+    </main>
+    <dialog id="promotion">
+      <form method="dialog">
+        <button value="q" aria-label="Queen"><img src="/pieces/wQ.svg" alt="" /></button>
+        <button value="r" aria-label="Rook"><img src="/pieces/wR.svg" alt="" /></button>
+        <button value="b" aria-label="Bishop"><img src="/pieces/wB.svg" alt="" /></button>
+        <button value="n" aria-label="Knight"><img src="/pieces/wN.svg" alt="" /></button>
+      </form>
+    </dialog>
+    <script type="module" src="/client.js"></script>
+  </body>
+</html>

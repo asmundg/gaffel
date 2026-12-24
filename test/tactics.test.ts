@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Chess } from 'chessops/chess';
+import { parseFen } from 'chessops/fen';
+import type { NormalMove } from 'chessops/types';
+import { makeSquare, makeUci, parseSquare, parseUci } from 'chessops/util';
+import {
+  attackersOf,
+  describe,
+  exchange,
+  findTactics,
+  hangingPieces,
+  tacticsCreatedBy,
+  threatenedTactics,
+} from '../src/tactics.ts';
+
+const position = (fen: string) => Chess.fromSetup(parseFen(fen).unwrap()).unwrap();
+const board = (fen: string) => parseFen(fen).unwrap().board;
+const tactics = (fen: string) =>
+  findTactics(board(fen))
+    .map((t) => describe(board(fen), t))
+    .sort();
+
+const cases: [name: string, fen: string, expected: string[]][] = [
+  ['start position', 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', []],
+  [
+    'pin to the king already on the board',
+    'r1bqkbnr/ppp2ppp/2np4/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4',
+    ['Bishop b5 pins knight c6 to king e8'],
+  ],
+  [
+    'pin to the queen',
+    'rnbqkb1r/ppp2ppp/4pn2/3p2B1/3P4/2N5/PPP1PPPP/R2QKBNR b KQkq - 1 4',
+    ['Bishop g5 pins knight f6 to queen d8'],
+  ],
+  [
+    'pin to an undefended rook',
+    '1r4k1/8/3n4/8/8/6B1/8/6K1 w - - 0 1',
+    ['Bishop g3 pins knight d6 to rook b8'],
+  ],
+  ['bishop facing a bishop is a trade', '1r4k1/8/3b4/8/8/6B1/7P/6K1 w - - 0 1', []],
+  ['pawn on the file is free to advance', '4k3/4p3/8/8/8/8/8/4R1K1 w - - 0 1', []],
+  ['skewer', '8/8/8/R2k3q/8/8/8/6K1 b - - 0 1', ['Rook a5 skewers king d5, with queen h5 behind']],
+  ['knight fork', 'r3k3/2N5/8/8/8/8/8/4K3 b - - 0 1', ['Knight c7 forks rook a8 and king e8']],
+  ['capturable knight forks nothing', 'r2qk3/2N5/8/8/8/8/8/4K3 b - - 0 1', []],
+  ['queen hitting defended pieces', '4k3/2p1p3/1n1n4/8/3Q4/8/8/4K3 b - - 0 1', []],
+];
+for (const [name, fen, expected] of cases)
+  test(name, () => assert.deepEqual(tactics(fen), expected));
+
+test('exchange counts recaptures, x-rays and pinned defenders', () => {
+  const win = (fen: string, sq: string) => exchange(board(fen), parseSquare(sq)!, 'white');
+  assert.equal(win('4k3/8/8/3n4/8/8/8/3RK3 w - - 0 1', 'd5'), 3);
+  assert.equal(win('4k3/8/4p3/3n4/8/8/8/3RK3 w - - 0 1', 'd5'), 0);
+  assert.equal(win('3rk3/8/8/3n4/8/8/3R4/3RK3 w - - 0 1', 'd5'), 3);
+  // The e6 pawn is pinned by the e-file rook, so it can't recapture.
+  assert.equal(win('4k3/8/4p3/3n4/8/8/4R3/3RK3 w - - 0 1', 'd5'), 3);
+  // The king can't recapture into the second rook.
+  assert.equal(win('8/8/3k4/3n4/8/8/3R4/3RK3 w - - 0 1', 'd5'), 3);
+});
+
+test('hanging pieces of both sides', () => {
+  const b = board('4k3/8/8/3n4/8/6b1/7P/3RK3 w - - 0 1');
+  assert.deepEqual(hangingPieces(b).map(makeSquare).sort(), ['d5', 'g3', 'h2']);
+});
+
+test('attackers and defenders', () => {
+  const b = board('4k3/8/4p3/3n4/8/8/8/3RK3 w - - 0 1');
+  const d5 = parseSquare('d5')!;
+  assert.deepEqual([...attackersOf(b, d5, 'white')].map(makeSquare), ['d1']);
+  assert.deepEqual([...attackersOf(b, d5, 'black')].map(makeSquare), ['e6']);
+});
+
+test('only tactics the move creates', () => {
+  const created = (fen: string, uci: string) =>
+    tacticsCreatedBy(position(fen), parseUci(uci) as NormalMove).map((t) => t.kind);
+  assert.deepEqual(created('r3k3/8/8/3N4/8/8/8/4K3 w - - 0 1', 'd5c7'), ['fork']);
+  const pinned = 'r1bqkbnr/ppp2ppp/2np4/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4';
+  assert.deepEqual(created(pinned, 'e1h1'), []);
+  assert.deepEqual(created(pinned, 'b5a4'), []);
+});
+
+test('forks the opponent could play next', () => {
+  const threats = (fen: string) => threatenedTactics(position(fen)).map((t) => makeUci(t.move));
+  assert.deepEqual(threats('r3k2r/ppp2ppp/8/8/1n6/8/PP3PPP/R3K2R w KQkq - 0 1'), ['b4c2']);
+  // The queen guards c2, so the fork just loses a knight.
+  assert.deepEqual(threats('r3k2r/ppp2ppp/8/8/1n6/8/PP3PPP/R2QK2R w KQkq - 0 1'), []);
+  assert.deepEqual(threats('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'), []);
+  // In check there is no free move to imagine.
+  assert.deepEqual(threats('4k3/8/8/8/8/8/2n5/R3K3 w - - 0 1'), []);
+});

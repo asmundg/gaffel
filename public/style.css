@@ -1,0 +1,263 @@
+@import '/chessground.base.css';
+
+:root {
+  color-scheme: dark;
+  font:
+    15px/1.45 system-ui,
+    sans-serif;
+  --board: min(calc(100vh - 32px), calc(100vw - 440px));
+}
+body {
+  margin: 0;
+  background: #302e2b;
+  color: #e8e6e3;
+}
+main {
+  display: flex;
+  gap: 12px;
+  padding: 16px;
+}
+#board {
+  width: var(--board);
+  height: var(--board);
+  flex: none;
+}
+cg-board {
+  background: conic-gradient(#739552 25%, #ebecd0 0 50%, #739552 0 75%, #ebecd0 0) 0 0 / 25% 25%;
+}
+cg-board::before {
+  background: none;
+}
+cg-board square.last-move {
+  background: rgb(255 235 59 / 45%);
+}
+cg-board square.selected {
+  background: rgb(255 235 59 / 60%);
+}
+cg-board square.check {
+  background: radial-gradient(rgb(255 0 0 / 85%), rgb(220 0 0 / 40%) 60%, transparent 75%);
+}
+cg-board square.move-dest {
+  background: radial-gradient(rgb(0 0 0 / 22%) 22%, transparent 23%);
+}
+cg-board square.oc.move-dest {
+  background: radial-gradient(transparent 58%, rgb(0 0 0 / 22%) 59% 70%, transparent 71%);
+}
+.cg-wrap .cg-shapes {
+  opacity: 0.9;
+}
+/* Each coordinate takes the colour of the other kind of square. */
+.cg-wrap coords coord {
+  color: #ebecd0;
+  opacity: 1;
+  font-weight: 700;
+}
+.cg-wrap coords.ranks coord:nth-child(even),
+.cg-wrap coords.files coord:nth-child(even) {
+  color: #739552;
+}
+#eval {
+  position: relative;
+  width: 30px;
+  height: var(--board);
+  flex: none;
+  background: #1b1a18;
+  border-radius: 4px;
+  overflow: hidden;
+}
+#eval-white {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  height: 50%;
+  background: #f5f5f5;
+  transition: height 0.4s;
+}
+#eval.flipped #eval-white {
+  bottom: auto;
+  top: 0;
+}
+#eval-text {
+  position: absolute;
+  bottom: 4px;
+  width: 100%;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  mix-blend-mode: difference;
+}
+aside {
+  flex: 1;
+  min-width: 300px;
+  max-width: 460px;
+}
+header {
+  display: flex;
+  justify-content: space-between;
+}
+section {
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: #262421;
+  border-radius: 6px;
+}
+h2 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #b5b1ab;
+}
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#notes {
+  min-height: 4.4em;
+}
+#lines {
+  margin-top: 8px;
+  min-height: 4.4em;
+  color: #c9c5bf;
+  font-variant-numeric: tabular-nums;
+}
+#lines li {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#layers {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 10px;
+}
+#layers label {
+  white-space: nowrap;
+}
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin: 0 6px 0 4px;
+  border-radius: 50%;
+  background: #666;
+}
+.swatch.best {
+  background: #2b7fd9;
+}
+.swatch.threats,
+.swatch.hanging {
+  background: #d63031;
+}
+.swatch.tactics {
+  background: linear-gradient(90deg, #f08c00 33%, #8e44ad 33% 66%, #d6338a 66%);
+}
+.swatch.counts {
+  background: linear-gradient(90deg, #d63031 50%, #0b8f6a 50%);
+}
+#moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-height: 130px;
+  overflow: auto;
+}
+button {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: #45423e;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+#moves button {
+  padding: 2px 6px;
+  background: none;
+}
+#moves button.current {
+  background: #739552;
+  color: #fff;
+}
+button:disabled {
+  cursor: default;
+  color: inherit;
+}
+.row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.row input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+}
+.hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #a09c96;
+  overflow-wrap: anywhere;
+}
+body:not(.teacher) .teacher-only {
+  display: none;
+}
+dialog button {
+  background: #739552;
+}
+dialog img {
+  width: 64px;
+}
+@media (max-width: 860px) {
+  :root {
+    --board: calc(100vw - 58px);
+  }
+  .cg-wrap coords {
+    display: none;
+  }
+  main {
+    flex-wrap: wrap;
+    padding: 8px;
+    gap: 8px;
+  }
+  aside {
+    max-width: none;
+  }
+}
+.cg-wrap piece.king.white {
+  background-image: url('/pieces/wK.svg');
+}
+.cg-wrap piece.queen.white {
+  background-image: url('/pieces/wQ.svg');
+}
+.cg-wrap piece.rook.white {
+  background-image: url('/pieces/wR.svg');
+}
+.cg-wrap piece.bishop.white {
+  background-image: url('/pieces/wB.svg');
+}
+.cg-wrap piece.knight.white {
+  background-image: url('/pieces/wN.svg');
+}
+.cg-wrap piece.pawn.white {
+  background-image: url('/pieces/wP.svg');
+}
+.cg-wrap piece.king.black {
+  background-image: url('/pieces/bK.svg');
+}
+.cg-wrap piece.queen.black {
+  background-image: url('/pieces/bQ.svg');
+}
+.cg-wrap piece.rook.black {
+  background-image: url('/pieces/bR.svg');
+}
+.cg-wrap piece.bishop.black {
+  background-image: url('/pieces/bB.svg');
+}
+.cg-wrap piece.knight.black {
+  background-image: url('/pieces/bN.svg');
+}
+.cg-wrap piece.pawn.black {
+  background-image: url('/pieces/bP.svg');
+}

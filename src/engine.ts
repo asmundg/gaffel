@@ -1,0 +1,141 @@
+import { makeFen } from 'chessops/fen';
+import { Chess } from 'chessops/chess';
+import type { Color } from 'chessops/types';
+import { opposite, parseUci } from 'chessops/util';
+import { fenOf, parsePosition, type Analysis, type Line, type Score } from './room.ts';
+import { VALUE } from './tactics.ts';
+
+const LINES = 3;
+/** A threat is worth an arrow when a free move would swing the game this much, in centipawns. */
+const THREAT_SWING = 150;
+
+/** The same position with the other side to move, or undefined when that is illegal. */
+export function passed(pos: Chess): string | undefined {
+  if (pos.isCheck()) return;
+  const setup = { ...pos.toSetup(), turn: opposite(pos.turn), epSquare: undefined };
+  return Chess.fromSetup(setup).unwrap(
+    () => makeFen(setup),
+    () => undefined,
+  );
+}
+
+export function parseInfo(
+  text: string,
+  whiteToMove: boolean,
+): { rank: number; line: Line } | undefined {
+  const m = text.match(
+    /^info depth (\d+) .*?multipv (\d+) score (cp|mate) (-?\d+) (?!lowerbound|upperbound).*? pv (.+)$/,
+  );
+  if (!m) return;
+  const value = whiteToMove ? +m[4] : -m[4] || 0;
+  const score: Score = m[3] === 'cp' ? { cp: value } : { mate: value };
+  return { rank: +m[2], line: { score, depth: +m[1], pv: m[5].trim().split(' ').slice(0, 10) } };
+}
+
+/** Clamped centipawns, so mates and won positions compare sensibly. */
+const clamp = (s: Score) =>
+  'cp' in s ? Math.max(-1000, Math.min(1000, s.cp)) : s.mate > 0 ? 1500 : -1500;
+
+function materialLead(pos: Chess, color: Color): number {
+  let lead = 0;
+  for (const [, piece] of pos.board)
+    lead += piece.color === color ? VALUE[piece.role] : -VALUE[piece.role];
+  return lead;
+}
+
+/**
+ * Whether the free move starting `reply` is a threat: it mates, or it both swings the game and
+ * wins material. The swing alone also fits a piece that merely runs away from capture.
+ */
+export function isThreat(now: Score, flippedFen: string, reply: Line): boolean {
+  const pos = parsePosition(flippedFen).unwrap();
+  const mover = pos.turn;
+  const sign = mover === 'white' ? 1 : -1;
+  if ('mate' in reply.score) return Math.sign(reply.score.mate) === sign;
+  if (sign * (clamp(reply.score) - clamp(now)) < THREAT_SWING) return false;
+  const lead = materialLead(pos, mover);
+  // Stopping after an answer keeps a half-finished trade from looking like a win.
+  const plies = Math.min(6, reply.pv.length & ~1) || 1;
+  for (const uci of reply.pv.slice(0, plies)) pos.play(parseUci(uci)!);
+  return materialLead(pos, mover) > lead;
+}
+
+export class Engine {
+  #worker = new Worker('/engine/stockfish-19-lite-single.js');
+  #generation = 0;
+  #idle: Promise<void> = Promise.resolve();
+  #onLine: (text: string) => void = () => {};
+
+  constructor(onFail: (message: string) => void) {
+    this.#worker.onmessage = (e) => this.#onLine(String(e.data));
+    this.#worker.onerror = (e) => onFail(e.message || 'Stockfish failed to load');
+    this.#worker.postMessage('uci');
+    this.#worker.postMessage('setoption name Hash value 64');
+  }
+
+  /** Analyses `pos`, abandoning any earlier position. Reports whenever something improves. */
+  async analyse(pos: Chess, report: (analysis: Analysis) => void) {
+    const mine = ++this.#generation;
+    const current = () => mine === this.#generation;
+    this.#worker.postMessage('stop');
+    await this.#idle;
+    if (!current() || pos.isEnd()) return;
+
+    const fen = fenOf(pos);
+    const white = pos.turn === 'white';
+    const result: Analysis = { fen, lines: [] };
+    const moves = [...pos.allDests().values()].reduce((n, dests) => n + dests.size(), 0);
+    const main = (ms: number) =>
+      this.#search(fen, Math.min(LINES, moves), ms, white, (lines) => {
+        if (!current()) return;
+        result.lines = lines;
+        report(result);
+      });
+    const run = async () => {
+      await main(400);
+      const flipped = passed(pos);
+      if (flipped && current() && result.lines.length) {
+        let reply: Line | undefined;
+        await this.#search(flipped, 1, 300, !white, ([line]) => (reply = line));
+        if (current() && reply && isThreat(result.lines[0].score, flipped, reply)) {
+          result.threat = reply.pv[0];
+          report(result);
+        }
+      }
+      if (current()) await main(4000);
+    };
+    this.#idle = run();
+  }
+
+  #search(
+    fen: string,
+    multipv: number,
+    ms: number,
+    whiteToMove: boolean,
+    onLines: (lines: Line[]) => void,
+  ): Promise<void> {
+    return new Promise((resolve) => {
+      let lines: Line[] = [];
+      let depth: Line[] = [];
+      let reported = 0;
+      this.#onLine = (text) => {
+        const info = parseInfo(text, whiteToMove);
+        if (info?.rank === 1) depth = [];
+        if (info) depth[info.rank - 1] = info.line;
+        // Only a finished depth has distinct moves. Mixing depths can list one move twice.
+        const complete = info?.rank === multipv;
+        if (complete) lines = depth;
+        const finished = text.startsWith('bestmove');
+        // Several depths a second would only flicker, and each report goes to the whole class.
+        if (lines.length && (finished || (complete && performance.now() - reported > 250))) {
+          reported = performance.now();
+          onLines([...lines]);
+        }
+        if (finished) resolve();
+      };
+      this.#worker.postMessage(`setoption name MultiPV value ${multipv}`);
+      this.#worker.postMessage(`position fen ${fen}`);
+      this.#worker.postMessage(`go movetime ${ms}`);
+    });
+  }
+}
