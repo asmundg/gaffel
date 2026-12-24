@@ -1,5 +1,5 @@
 import { Chessground } from '@lichess-org/chessground';
-import type { DrawShape } from '@lichess-org/chessground/draw';
+import { start as startDrawing, type DrawShape } from '@lichess-org/chessground/draw';
 import type { Key } from '@lichess-org/chessground/types';
 import type { Chess } from 'chessops/chess';
 import { chessgroundDests, chessgroundMove } from 'chessops/compat';
@@ -43,6 +43,7 @@ let analysis: Analysis | undefined;
 let inspected: Square | undefined;
 let orientation: Color = 'white';
 let engine: Engine | undefined;
+let drawing = false;
 let analysedFen = '';
 let link: RoomLink;
 let people = 0;
@@ -318,6 +319,17 @@ function setUpControls(room: string) {
     orientation = opposite(orientation);
     render();
   };
+  $('draw').onclick = () => {
+    drawing = !drawing;
+    $('draw').setAttribute('aria-pressed', String(drawing));
+  };
+  // The board draws on right click only, which touch screens don't have. Catching the press on the
+  // way down keeps the board from also moving a piece.
+  for (const press of ['touchstart', 'mousedown'] as const)
+    $('board').addEventListener(press, (e) => drawing && startDrawing(ground.state, e), {
+      capture: true,
+      passive: false,
+    });
   $<HTMLFormElement>('load').onsubmit = (e) => {
     e.preventDefault();
     const pos = parsePosition($<HTMLInputElement>('fen').value.trim());

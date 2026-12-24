@@ -23,6 +23,11 @@ when they stop.
 Create a project with a web app and a Realtime Database, then run
 `firebase deploy --project <id>`.
 
+## Use it
+
+Create a room and send its link to the others. Draw arrows and circles with the right mouse button, or
+press Draw first on a touch screen.
+
 ## How it works
 
 - Firebase Hosting serves the files and Realtime Database holds the rooms. There is no server code.

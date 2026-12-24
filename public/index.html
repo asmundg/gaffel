@@ -20,6 +20,12 @@
       </div>
       <div id="board"></div>
       <aside>
+        <div class="row" id="controls">
+          <button id="back" aria-label="Back">◀</button>
+          <button id="forward" aria-label="Forward">▶</button>
+          <button id="flip">Flip</button>
+          <button id="draw" aria-pressed="false">Draw</button>
+        </div>
         <header>
           <strong id="turn"></strong>
           <span id="status" role="status">Connecting…</span>
@@ -34,17 +40,12 @@
           <h2>Show</h2>
           <div id="layers"></div>
           <p class="hint">
-            With attackers/defenders on, click a piece to see who attacks and guards it.
+            With attackers/defenders on, select a piece to see who attacks and guards it.
           </p>
         </section>
         <section>
           <h2>Moves</h2>
           <ul id="moves"></ul>
-          <div class="row">
-            <button id="back" aria-label="Back">◀</button>
-            <button id="forward" aria-label="Forward">▶</button>
-            <button id="flip">Flip board</button>
-          </div>
         </section>
         <section>
           <h2>Room</h2>
@@ -58,6 +59,7 @@
           </form>
         </section>
         <p class="hint" id="fen-text"></p>
+        <p class="hint"><a href="https://github.com/asmundg/gaffel">Source code</a></p>
       </aside>
     </main>
     <dialog id="promotion">
