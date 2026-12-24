@@ -10,9 +10,8 @@
   <body>
     <div id="home" hidden>
       <h1>Gaffel</h1>
-      <p id="home-status" role="status">Loading…</p>
-      <button id="sign-in" hidden>Sign in to teach</button>
-      <button id="new-room" hidden>New room</button>
+      <p id="home-status" role="status">A shared chess board that shows what is going on.</p>
+      <button id="new-room">New room</button>
     </div>
     <main hidden>
       <div id="eval" aria-label="Evaluation">
@@ -42,17 +41,16 @@
           <h2>Moves</h2>
           <ul id="moves"></ul>
           <div class="row">
-            <button id="back" class="teacher-only" aria-label="Back">◀</button>
-            <button id="forward" class="teacher-only" aria-label="Forward">▶</button>
+            <button id="back" aria-label="Back">◀</button>
+            <button id="forward" aria-label="Forward">▶</button>
             <button id="flip">Flip board</button>
           </div>
         </section>
-        <section class="teacher-only">
-          <h2>Class</h2>
-          <label><input type="checkbox" id="students-move" /> Students can move pieces</label>
+        <section>
+          <h2>Room</h2>
           <div class="row">
-            <input type="text" id="student-link" readonly aria-label="Student link" />
-            <button id="copy">Copy student link</button>
+            <input type="text" id="room-link" readonly aria-label="Room link" />
+            <button id="copy">Copy link</button>
           </div>
           <form id="load" class="row">
             <input type="text" id="fen" placeholder="Paste a FEN" aria-label="FEN" required />
@@ -60,7 +58,6 @@
           </form>
         </section>
         <p class="hint" id="fen-text"></p>
-        <button id="room-sign-in" hidden>Teacher sign-in</button>
       </aside>
     </main>
     <dialog id="promotion">

@@ -9,80 +9,55 @@ import {
 import { get, ref, remove, set, update, type Database } from 'firebase/database';
 import { newRoom, play } from '../src/room.ts';
 
+const ROOM = 'rooms/abcdefghijklmnopqrstuv';
+const PEOPLE = 'people/abcdefghijklmnopqrstuv';
 let env: RulesTestEnvironment;
-let teacher: Database;
-let stranger: Database;
-let student: Database;
-const { game } = newRoom('teacher');
-const moved = play(game, 'e2e4', 0)!;
+let db: Database;
+const { game } = newRoom();
 
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: 'demo-gaffel',
     database: { rules: readFileSync('database.rules.json', 'utf8') },
   });
-  teacher = env.authenticatedContext('teacher').database() as unknown as Database;
-  stranger = env.authenticatedContext('stranger').database() as unknown as Database;
-  student = env.unauthenticatedContext().database() as unknown as Database;
+  db = env.unauthenticatedContext().database() as unknown as Database;
 });
 after(() => env.cleanup());
 beforeEach(async () => {
   await env.clearDatabase();
-  await env.withSecurityRulesDisabled(async (admin) => {
-    const db = admin.database() as unknown as Database;
-    await set(ref(db), { teachers: { teacher: true }, rooms: { r: newRoom('teacher') } });
-  });
+  await set(ref(db, ROOM), newRoom());
 });
 
-test('only approved teachers create rooms, in their own name', async () => {
-  await assertSucceeds(set(ref(teacher, 'rooms/new'), newRoom('teacher')));
-  await assertFails(set(ref(teacher, 'rooms/fake'), newRoom('stranger')));
-  await assertFails(set(ref(stranger, 'rooms/new2'), newRoom('stranger')));
-  await assertFails(set(ref(student, 'rooms/new2'), newRoom('x')));
-  await assertFails(set(ref(stranger, 'teachers/stranger'), true));
+test('a room opens by its ID, and rooms cannot be listed', async () => {
+  await assertSucceeds(get(ref(db, ROOM)));
+  await assertFails(get(ref(db, 'rooms')));
+  await assertFails(get(ref(db, 'people')));
+  await assertFails(get(ref(db)));
 });
 
-test('students read a room by its link but cannot list rooms', async () => {
-  await assertSucceeds(get(ref(student, 'rooms/r')));
-  await assertFails(get(ref(student, 'rooms')));
+test('room IDs have to be long enough to be secret', async () => {
+  await assertFails(set(ref(db, 'rooms/short'), newRoom()));
 });
 
-test('students move only while the teacher allows it', async () => {
-  const theirs = ref(student, 'rooms/r/game');
-  await assertFails(set(theirs, moved));
-  await assertSucceeds(update(ref(teacher, 'rooms/r'), { studentsMove: true }));
-  await assertSucceeds(set(theirs, moved));
-  await assertFails(set(theirs, moved)); // No longer one move ahead.
-  await assertFails(set(theirs, { ...moved, startFen: '8/8/8/8/8/8/8/8 w - - 0 1', ply: 2 }));
-  await assertFails(set(theirs, { ...moved, moves: '<script>', ply: 2 }));
-  await assertFails(remove(theirs));
+test('anyone with the ID can move, draw and choose what is shown', async () => {
+  await assertSucceeds(set(ref(db, `${ROOM}/game`), play(game, 'e2e4', 0)!));
+  await assertSucceeds(update(ref(db, ROOM), { drawings: '{}', 'layers/best': false }));
 });
 
-test('students change nothing else, even when they may move', async () => {
-  await update(ref(teacher, 'rooms/r'), { studentsMove: true });
-  for (const db of [student, stranger])
-    for (const change of [
-      { studentsMove: false },
-      { 'layers/best': false },
-      { analysis: '{}' },
-      { drawings: '{}' },
-      { owner: 'stranger' },
-    ])
-      await assertFails(update(ref(db, 'rooms/r'), change));
-  await assertFails(remove(ref(student, 'rooms/r')));
-});
-
-test('the teacher controls the room', async () => {
-  const room = ref(teacher, 'rooms/r');
-  await assertSucceeds(update(room, { 'layers/best': false, analysis: '{}', drawings: '{}' }));
-  await assertSucceeds(set(ref(teacher, 'rooms/r/game'), { ...game, moves: 'e2e4', ply: 0 }));
-  await assertFails(update(room, { 'layers/other': true }));
-  await assertSucceeds(remove(room));
+test('rooms hold nothing but a game, layers and drawings', async () => {
+  await assertFails(update(ref(db, ROOM), { other: 'x' }));
+  await assertFails(update(ref(db, ROOM), { 'layers/other': true }));
+  await assertFails(update(ref(db, ROOM), { drawings: 'x'.repeat(8001) }));
+  await assertFails(set(ref(db, `${ROOM}/game`), { ...game, moves: '<script>' }));
+  await assertFails(set(ref(db, `${ROOM}/game`), { ...game, ply: -1 }));
+  await assertFails(set(ref(db, 'elsewhere'), 'x'));
+  await assertFails(remove(ref(db, ROOM)));
+  await assertFails(remove(ref(db, `${ROOM}/game`)));
 });
 
 test('people can be counted in rooms that exist', async () => {
-  await assertSucceeds(set(ref(student, 'people/r/a'), true));
-  await assertFails(set(ref(student, 'people/r/b'), 'junk'));
-  await assertFails(set(ref(student, 'people/nowhere/a'), true));
-  await assertSucceeds(remove(ref(student, 'people/r/a')));
+  await assertSucceeds(set(ref(db, `${PEOPLE}/a`), true));
+  await assertFails(set(ref(db, `${PEOPLE}/b`), 'junk'));
+  await assertFails(set(ref(db, 'people/nowhere/a'), true));
+  await assertSucceeds(remove(ref(db, `${PEOPLE}/a`)));
 });

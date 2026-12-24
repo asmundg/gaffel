@@ -209,9 +209,6 @@ button:disabled {
   color: #a09c96;
   overflow-wrap: anywhere;
 }
-body:not(.teacher) .teacher-only {
-  display: none;
-}
 dialog button {
   background: #739552;
 }

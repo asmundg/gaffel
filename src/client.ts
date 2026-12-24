@@ -6,13 +6,14 @@ import { chessgroundDests, chessgroundMove } from 'chessops/compat';
 import { makeSan, makeSanVariation } from 'chessops/san';
 import type { Color, Move, NormalMove, Square } from 'chessops/types';
 import { makeUci, opposite, parseSquare, parseUci, squareRank } from 'chessops/util';
-import { createRoom, joinRoom, onUser, signIn, type RoomLink } from './backend.ts';
+import { createRoom, joinRoom, type RoomLink } from './backend.ts';
 import { Engine } from './engine.ts';
 import {
   fenOf,
   parsePosition,
   LAYERS,
   positionAt,
+  type Analysis,
   type Layer,
   type RoomState,
   type Score,
@@ -38,7 +39,7 @@ const LAYER_NAMES: Record<Layer, string> = {
 };
 
 let state: RoomState | undefined;
-let teacher = false;
+let analysis: Analysis | undefined;
 let inspected: Square | undefined;
 let orientation: Color = 'white';
 let engine: Engine | undefined;
@@ -72,7 +73,7 @@ const ground = Chessground($('board'), {
   },
   drawable: {
     onChange: (shapes) => {
-      if (teacher && state)
+      if (state)
         write(
           link.draw(
             fenOf(positionAt(state)),
@@ -108,7 +109,7 @@ const whiteShare = (s: Score) =>
   'mate' in s ? (s.mate > 0 ? 100 : 0) : 100 / (1 + Math.exp(-0.00368208 * s.cp));
 
 function drawShapes(pos: Chess) {
-  ground.setAutoShapes(buildShapes(pos, state!.analysis, state!.layers, inspected, orientation));
+  ground.setAutoShapes(buildShapes(pos, analysis, state!.layers, inspected, orientation));
 }
 
 function list(id: string, items: (string | Node)[]) {
@@ -122,7 +123,7 @@ function list(id: string, items: (string | Node)[]) {
 }
 
 function renderNotes(pos: Chess) {
-  const { layers, analysis } = state!;
+  const { layers } = state!;
   const notes: string[] = [];
   if (layers.tactics) notes.push(...findTactics(pos.board).map((t) => describe(pos.board, t)));
   if (layers.hanging)
@@ -175,7 +176,6 @@ function renderMoves() {
     'moves',
     ['Start', ...state!.moves].map((uci, ply) => {
       const button = document.createElement('button');
-      button.disabled = !teacher;
       button.className = ply === state!.ply ? 'current' : '';
       button.onclick = () => write(link.goto(ply));
       if (ply === 0) button.textContent = uci;
@@ -195,7 +195,6 @@ function render() {
   if (!state) return;
   const pos = positionAt(state);
   const fen = fenOf(pos);
-  const canMove = teacher || state.studentsMove;
   const last = state.ply ? parseUci(state.moves[state.ply - 1]) : undefined;
   ground.set({
     fen,
@@ -203,16 +202,29 @@ function render() {
     turnColor: pos.turn,
     check: pos.isCheck(),
     lastMove: last ? (chessgroundMove(last) as Key[]) : [],
-    movable: {
-      color: canMove ? 'both' : undefined,
-      dests: canMove ? (chessgroundDests(pos) as Map<Key, Key[]>) : new Map(),
-    },
+    movable: { color: 'both', dests: chessgroundDests(pos) as Map<Key, Key[]> },
   });
-  drawShapes(pos);
-  if (!teacher) ground.setShapes(state.drawings as DrawShape[]);
-  else if (!state.drawings.length) ground.setShapes([]);
+  if (fen !== analysedFen) {
+    analysedFen = fen;
+    analysis = undefined;
+    engine ??= new Engine((message) => status(`Engine error: ${message}`));
+    engine.analyse(pos, (latest) => {
+      analysis = latest;
+      renderAnalysis(pos);
+    });
+  }
+  ground.setShapes(state.drawings as DrawShape[]);
+  renderAnalysis(pos);
+  renderMaterial(pos);
+  renderMoves();
+  for (const layer of LAYERS) $<HTMLInputElement>(`layer-${layer}`).checked = state.layers[layer];
+  $('fen-text').textContent = fen;
+}
 
-  const score = state.analysis?.lines[0]?.score;
+/** Updates what the engine feeds. It leaves the pieces alone, since someone may be dragging one. */
+function renderAnalysis(pos: Chess) {
+  drawShapes(pos);
+  const score = analysis?.lines[0]?.score;
   const outcome = pos.outcome();
   const share = outcome
     ? { white: 100, black: 0, draw: 50 }[outcome.winner ?? 'draw']
@@ -227,8 +239,8 @@ function render() {
 
   list(
     'lines',
-    state.layers.best
-      ? (state.analysis?.lines ?? []).map(
+    state!.layers.best
+      ? (analysis?.lines ?? []).map(
           (l) =>
             `${scoreText(l.score)}  ${makeSanVariation(
               pos,
@@ -238,46 +250,22 @@ function render() {
       : [],
   );
   renderNotes(pos);
-  renderMaterial(pos);
-  renderMoves();
   $('turn').textContent = outcome
     ? 'Game over'
     : `${pos.turn === 'white' ? 'White' : 'Black'} to move`;
-  for (const layer of LAYERS) $<HTMLInputElement>(`layer-${layer}`).checked = state.layers[layer];
-  $<HTMLInputElement>('students-move').checked = state.studentsMove;
-  $('fen-text').textContent = fen;
-
-  if (teacher && fen !== analysedFen) {
-    analysedFen = fen;
-    engine ??= new Engine((message) => status(`Engine error: ${message}`));
-    engine.analyse(pos, (analysis) => write(link.analysis(analysis)));
-  }
 }
 
-function showStatus() {
-  if (!connected) return status('Connecting…');
-  status(`${teacher ? 'Teacher' : 'Student'}, ${people} in the room`);
-}
+const showStatus = () => status(connected ? `${people} in the room` : 'Connecting…');
 
 function openRoom(room: string) {
-  let uid: string | undefined;
-  const update = () => {
-    if (!state) return;
-    teacher = uid === state.owner;
-    document.body.classList.toggle('teacher', teacher);
-    $('room-sign-in').hidden = teacher || uid !== undefined;
-    for (const el of document.querySelectorAll<HTMLInputElement>('#layers input'))
-      el.disabled = !teacher;
-    showStatus();
-    render();
-  };
   link = joinRoom(room, {
     room: (next) => {
       if (!next) return status('This room does not exist');
       if (state && (state.ply !== next.ply || state.startFen !== next.startFen))
         inspected = undefined;
       state = next;
-      update();
+      showStatus();
+      render();
     },
     people: (count) => {
       people = count;
@@ -289,27 +277,15 @@ function openRoom(room: string) {
     },
   });
   setUpControls(room);
-  onUser((user) => {
-    uid = user?.uid;
-    update();
-  });
-  $('room-sign-in').onclick = () => signIn().catch((e: Error) => status(e.message));
 }
 
 function openHome() {
   $('home').hidden = false;
-  const say = (text: string) => ($('home-status').textContent = text);
-  onUser((user) => {
-    say('A shared chess board that shows what is going on.');
-    $('sign-in').hidden = user !== null;
-    $('new-room').hidden = user === null;
-    $('new-room').onclick = () =>
-      createRoom(user!.uid).then(
-        (room) => (location.hash = room),
-        () => say('This account is not allowed to create rooms.'),
-      );
-  });
-  $('sign-in').onclick = () => signIn().catch((e: Error) => say(e.message));
+  $('new-room').onclick = () =>
+    createRoom().then(
+      (room) => (location.hash = room),
+      (error: Error) => ($('home-status').textContent = `No room created: ${error.message}`),
+    );
 }
 
 function setUpControls(room: string) {
@@ -326,10 +302,8 @@ function setUpControls(room: string) {
       return label;
     }),
   );
-  $<HTMLInputElement>('students-move').onchange = (e) =>
-    write(link.studentsMove((e.target as HTMLInputElement).checked));
   const go = (delta: number) => {
-    if (!teacher || !state) return;
+    if (!state) return;
     const ply = state.ply + delta;
     if (ply >= 0 && ply <= state.moves.length) write(link.goto(ply));
   };
@@ -351,7 +325,7 @@ function setUpControls(room: string) {
     write(link.load(fenOf(pos.unwrap())));
   };
   const address = `${location.origin}/#${room}`;
-  $<HTMLInputElement>('student-link').value = address;
+  $<HTMLInputElement>('room-link').value = address;
   $('copy').onclick = async () => {
     await navigator.clipboard.writeText(address);
     $('copy').textContent = 'Copied';

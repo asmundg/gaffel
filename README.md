@@ -1,7 +1,7 @@
 # Gaffel
 
-A shared chess board for teaching. The teacher moves pieces and everyone in the room sees the same
-board, evaluation, best moves, threats and tactics.
+A shared chess board for teaching. Everyone in a room sees the same board, best moves, threats and
+tactics, and everyone can move the pieces.
 
 ## Run it locally
 
@@ -15,29 +15,25 @@ npm install
 npm start
 ```
 
-Open http://localhost:5055. This uses the Firebase emulators, and signing in there makes you a
-teacher without a real account. Local rooms are gone when the emulators stop.
-
-To try a student at the same time, open the student link with `127.0.0.1` in place of `localhost`.
+Open http://localhost:5055 and create a room. This uses the Firebase emulators, so local rooms are gone
+when they stop.
 
 ## Set up Firebase
 
-1. Create a project with a web app and a Realtime Database, and turn on Google sign-in.
-2. Deploy with `firebase deploy --project <id>`.
-3. Sign in on the site once, find your user ID under Authentication, and set `teachers/<user ID>` to
-   `true` in the database. Only listed teachers can create rooms.
+Create a project with a web app and a Realtime Database, then run
+`firebase deploy --project <id>`.
 
 ## How it works
 
 - Firebase Hosting serves the files and Realtime Database holds the rooms. There is no server code.
-- The teacher's browser runs Stockfish and saves its results in the room. Students' devices do no
-  engine work.
+- There are no accounts. A room's ID is 128 random bits, and anyone who has the link has full control
+  of the room. It comes after the `#`, so browsers leave it out of page requests.
+- Every browser runs its own Stockfish, so numbers can differ slightly between screens.
 - `src/tactics.ts` finds forks, pins, skewers and hanging pieces from the board alone, by looking
   along lines and playing out captures on one square.
 - Red threat arrows come from two places: Stockfish's best move if the side to move passed, and
   forks and skewers the opponent could play next.
-- `database.rules.json` decides who may write what. Students can only add a move, and only while the
-  teacher allows it.
+- `database.rules.json` limits what a room can hold, and stops rooms from being listed or deleted.
 - The rules can't judge chess, so each browser ignores everything after an illegal move.
 
 ## Develop

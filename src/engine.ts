@@ -32,6 +32,16 @@ export function parseInfo(
   return { rank: +m[2], line: { score, depth: +m[1], pv: m[5].trim().split(' ').slice(0, 10) } };
 }
 
+/** Collects lines, and returns them each time all `count` lines of one depth are in. */
+export function completeLines(count: number) {
+  const latest: Line[] = [];
+  return ({ rank, line }: { rank: number; line: Line }): Line[] | undefined => {
+    latest[rank - 1] = line;
+    for (let i = 0; i < count; i++) if (latest[i]?.depth !== line.depth) return;
+    return [...latest];
+  };
+}
+
 /** Clamped centipawns, so mates and won positions compare sensibly. */
 const clamp = (s: Score) =>
   'cp' in s ? Math.max(-1000, Math.min(1000, s.cp)) : s.mate > 0 ? 1500 : -1500;
@@ -115,23 +125,20 @@ export class Engine {
     onLines: (lines: Line[]) => void,
   ): Promise<void> {
     return new Promise((resolve) => {
-      let lines: Line[] = [];
-      let depth: Line[] = [];
+      const add = completeLines(multipv);
+      let lines: Line[] | undefined;
       let reported = 0;
       this.#onLine = (text) => {
-        const info = parseInfo(text, whiteToMove);
-        if (info?.rank === 1) depth = [];
-        if (info) depth[info.rank - 1] = info.line;
-        // Only a finished depth has distinct moves. Mixing depths can list one move twice.
-        const complete = info?.rank === multipv;
-        if (complete) lines = depth;
         const finished = text.startsWith('bestmove');
-        // Several depths a second would only flicker, and each report goes to the whole class.
-        if (lines.length && (finished || (complete && performance.now() - reported > 250))) {
-          reported = performance.now();
-          onLines([...lines]);
-        }
         if (finished) resolve();
+        const info = parseInfo(text, whiteToMove);
+        const complete = info && add(info);
+        lines = complete ?? lines;
+        // Several depths a second would only flicker.
+        if (lines && (finished || (complete && performance.now() - reported > 250))) {
+          reported = performance.now();
+          onLines(lines);
+        }
       };
       this.#worker.postMessage(`setoption name MultiPV value ${multipv}`);
       this.#worker.postMessage(`position fen ${fen}`);

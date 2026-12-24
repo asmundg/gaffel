@@ -15,31 +15,23 @@ export type Drawing = { orig: string; dest?: string; brush: string };
 /** Moves are space-separated UCI. `ply` is how many of them are on the board. */
 export type Game = { startFen: string; moves: string; ply: number };
 
-/** A room as stored. Drawings and analysis are JSON that names the position they belong to. */
+/** A room as stored. Drawings are JSON that names the position they belong to. */
 export type StoredRoom = {
-  owner: string;
   game: Game;
-  studentsMove: boolean;
   layers: Record<Layer, boolean>;
   drawings?: string;
-  analysis?: string;
 };
 
 export type RoomState = {
-  owner: string;
   startFen: string;
   moves: string[];
   ply: number;
-  studentsMove: boolean;
   layers: Record<Layer, boolean>;
   drawings: Drawing[];
-  analysis?: Analysis;
 };
 
-export const newRoom = (owner: string): StoredRoom => ({
-  owner,
+export const newRoom = (): StoredRoom => ({
   game: { startFen: INITIAL_FEN, moves: '', ply: 0 },
-  studentsMove: false,
   layers: {
     best: true,
     threats: true,
@@ -63,25 +55,11 @@ export function positionAt(
 
 export const fenOf = (pos: Chess) => makeFen(pos.toSetup());
 
-const isUci = (s: unknown): s is string => typeof s === 'string' && parseUci(s) !== undefined;
-
 const isDrawing = (d: any): d is Drawing =>
   typeof d?.orig === 'string' &&
   parseSquare(d.orig) !== undefined &&
   (d.dest === undefined || (typeof d.dest === 'string' && parseSquare(d.dest) !== undefined)) &&
   ['green', 'red', 'blue', 'yellow'].includes(d.brush);
-
-const isScore = (s: any): s is Score => Number.isFinite(s?.cp) || Number.isFinite(s?.mate);
-
-const isAnalysis = (a: any): a is Analysis =>
-  typeof a?.fen === 'string' &&
-  (a.threat === undefined || isUci(a.threat)) &&
-  Array.isArray(a.lines) &&
-  a.lines.length <= 3 &&
-  a.lines.every(
-    (l: any) =>
-      isScore(l?.score) && Number.isFinite(l.depth) && Array.isArray(l.pv) && l.pv.every(isUci),
-  );
 
 function parseJson(text: unknown): any {
   try {
@@ -92,8 +70,7 @@ function parseJson(text: unknown): any {
 }
 
 /**
- * The legal part of a stored game. Database rules can't judge chess moves, and students may write
- * the game, so everything after the first illegal move is ignored.
+ * The legal part of a stored game. Database rules can't judge chess moves, so everything after the first illegal move is ignored.
  */
 export function readGame(game: Game): Pick<RoomState, 'startFen' | 'moves' | 'ply'> {
   const pos = parsePosition(game.startFen).unwrap();
@@ -111,14 +88,10 @@ export function readRoom(stored: StoredRoom): RoomState {
   const game = readGame(stored.game);
   const fen = fenOf(positionAt(game));
   const drawings = parseJson(stored.drawings);
-  const analysis = parseJson(stored.analysis);
   return {
     ...game,
-    owner: stored.owner,
-    studentsMove: stored.studentsMove,
     layers: stored.layers,
     drawings: drawings?.fen === fen ? drawings.shapes.filter(isDrawing) : [],
-    analysis: analysis?.fen === fen && isAnalysis(analysis) ? analysis : undefined,
   };
 }
 
