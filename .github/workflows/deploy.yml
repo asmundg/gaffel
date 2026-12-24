@@ -1,0 +1,36 @@
+name: Deploy to Firebase
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-firebase
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm install --global firebase-tools@15.2.1
+      - run: npm run check
+      - run: npm test
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/179028757385/locations/global/workloadIdentityPools/github/providers/github
+          service_account: github-firebase-deploy@gaffel-chess.iam.gserviceaccount.com
+      - run: firebase deploy --project gaffel-chess --non-interactive

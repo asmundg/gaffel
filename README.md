@@ -23,6 +23,9 @@ when they stop.
 Create a project with a web app and a Realtime Database, then run
 `firebase deploy --project <id>`.
 
+Pushes to `main` run the checks and tests, then deploy to https://gaffel-chess.web.app. GitHub signs in
+with workload identity federation, so the repo holds no key.
+
 ## Use it
 
 Create a room and send its link to the others. Draw arrows and circles with the right mouse button, or
