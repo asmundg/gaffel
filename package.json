@@ -1,23 +1,23 @@
 {
-  "name": "chessroom",
+  "name": "gaffel",
   "private": true,
   "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "build": "esbuild src/client.ts --bundle --format=esm --minify --sourcemap --outfile=public/client.js",
-    "start": "npm run build && node src/server.ts",
+    "start": "npm run build && firebase emulators:start --project demo-gaffel",
     "check": "prettier --check . && tsc",
     "format": "prettier --write .",
-    "test": "node --test test/*.test.ts"
+    "test": "firebase emulators:exec --only database --project demo-gaffel 'node --test test/*.test.ts'"
   },
   "dependencies": {
     "@lichess-org/chessground": "^10.5.0",
     "chessops": "^0.15.2",
-    "ws": "^8.23.3"
+    "firebase": "^13.5.1"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@types/node": "^26.6.12",
-    "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
     "prettier": "^3.10.3",
     "typescript": "^7.0.2"

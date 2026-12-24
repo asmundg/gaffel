@@ -1,58 +1,44 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import type { AddressInfo } from 'node:net';
-import { after, before, test } from 'node:test';
-import { WebSocket } from 'ws';
+import { test } from 'node:test';
 import { isThreat, parseInfo, passed } from '../src/engine.ts';
-import {
-  apply,
-  fenOf,
-  newRoom,
-  parsePosition,
-  positionAt,
-  type Score,
-  type ServerMessage,
-} from '../src/room.ts';
-import { server } from '../src/server.ts';
+import { newRoom, parsePosition, play, readRoom, type Game, type Score } from '../src/room.ts';
 
-const START = fenOf(positionAt(newRoom()));
+const { game } = newRoom('teacher');
+const START = game.startFen;
+const after = (...moves: string[]) => moves.reduce<Game>((g, uci, ply) => play(g, uci, ply)!, game);
 
-test('students move only when the teacher allows it', () => {
-  const room = newRoom();
-  const move = { t: 'move', uci: 'e2e4', ply: 0 } as const;
-  assert.equal(apply(room, move, false), false);
-  assert.equal(apply(room, { t: 'studentsMove', on: true }, false), false);
-  assert.equal(apply(room, { t: 'studentsMove', on: true }, true), true);
-  assert.equal(apply(room, move, false), true);
-  assert.deepEqual([room.moves, room.ply], [['e2e4'], 1]);
-});
-
-test('illegal, stale and malformed messages change nothing', () => {
-  const room = newRoom();
-  const before = structuredClone(room);
-  const bad: any[] = [
-    { t: 'move', uci: 'e2e5', ply: 0 },
-    { t: 'move', uci: 'e2e4', ply: 1 },
-    { t: 'move', uci: null, ply: 0 },
-    { t: 'goto', ply: 1 },
-    { t: 'load', fen: 'nonsense' },
-    { t: 'layer', layer: '__proto__', on: true },
-    { t: 'draw', drawings: [{ orig: 'z9', brush: 'green' }] },
-    { t: 'analysis', analysis: { fen: 'other', lines: [] } },
-    { t: 'analysis', analysis: { fen: START, lines: [{ score: {}, depth: 1, pv: [] }] } },
-    { t: 'whatever' },
-  ];
-  for (const msg of bad) assert.equal(apply(room, msg, true), false, JSON.stringify(msg));
-  assert.deepEqual(room, before);
+test('only legal moves from the current position are played', () => {
+  assert.deepEqual(play(game, 'e2e4', 0), { startFen: START, moves: 'e2e4', ply: 1 });
+  assert.equal(play(game, 'e2e5', 0), undefined);
+  assert.equal(play(game, 'e2e4', 1), undefined);
+  assert.equal(play(game, 'nonsense', 0), undefined);
 });
 
 test('moving from an earlier position replaces what followed', () => {
-  const room = newRoom();
-  for (const [ply, uci] of ['e2e4', 'e7e5', 'g1f3'].entries())
-    apply(room, { t: 'move', uci, ply }, true);
-  apply(room, { t: 'goto', ply: 1 }, true);
-  apply(room, { t: 'move', uci: 'c7c5', ply: 1 }, true);
-  assert.deepEqual(room.moves, ['e2e4', 'c7c5']);
+  const back = { ...after('e2e4', 'e7e5', 'g1f3'), ply: 1 };
+  assert.equal(play(back, 'c7c5', 1)!.moves, 'e2e4 c7c5');
+});
+
+test('a game with illegal moves is read up to the first one', () => {
+  const state = readRoom({
+    ...newRoom('t'),
+    game: { startFen: START, moves: 'e2e4 e2e4 e7e5', ply: 3 },
+  });
+  assert.deepEqual([state.moves, state.ply], [['e2e4'], 1]);
+});
+
+test('drawings and analysis show only on the position they belong to', () => {
+  const drawings = JSON.stringify({
+    fen: START,
+    shapes: [{ orig: 'e4', brush: 'green' }, { orig: 'z9' }],
+  });
+  const analysis = JSON.stringify({ fen: START, lines: [] });
+  const room = { ...newRoom('t'), drawings, analysis };
+  assert.equal(readRoom(room).drawings.length, 1);
+  assert.ok(readRoom(room).analysis);
+  const moved = readRoom({ ...room, game: after('e2e4') });
+  assert.deepEqual([moved.drawings, moved.analysis], [[], undefined]);
+  assert.equal(readRoom({ ...room, analysis: '{oops' }).analysis, undefined);
 });
 
 test('engine output is read from the side of White', () => {
@@ -77,45 +63,4 @@ test('threats need a legal pass and a real swing', () => {
   assert.equal(isThreat({ cp: -200 }, fork, line({ cp: 500 }, 'd5c3', 'a8a1')), false);
   assert.equal(isThreat({ cp: 0 }, fork, line({ mate: 2 }, 'd5c3')), true);
   assert.equal(isThreat({ cp: 0 }, fork, line({ mate: -2 }, 'd5c3')), false);
-});
-
-let base = '';
-before(async () => {
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
-});
-after(() => {
-  server.closeAllConnections();
-  server.close();
-});
-
-test('teacher and student share a room over the wire', async () => {
-  const { room, key } = await (await fetch(`http://${base}/rooms`, { method: 'POST' })).json();
-  const join = async (key?: string) => {
-    const ws = new WebSocket(`ws://${base}/ws`);
-    const inbox: ServerMessage[] = [];
-    ws.on('message', (d) => inbox.push(JSON.parse(String(d))));
-    await once(ws, 'open');
-    ws.send(JSON.stringify({ t: 'join', room, key }));
-    const until = async (ok: (m: ServerMessage) => boolean) => {
-      while (!inbox.some(ok)) await once(ws, 'message');
-    };
-    return { ws, until };
-  };
-  const teacher = await join(key);
-  await teacher.until((m) => m.t === 'state' && m.teacher);
-  const student = await join();
-  await student.until((m) => m.t === 'state' && !m.teacher && m.people === 2);
-  teacher.ws.send(JSON.stringify({ t: 'move', uci: 'e2e4', ply: 0 }));
-  await student.until((m) => m.t === 'state' && m.state.moves[0] === 'e2e4');
-  const impostor = await join('wrong');
-  await impostor.until((m) => m.t === 'state' && !m.teacher);
-  for (const p of [teacher, student, impostor]) p.ws.terminate();
-});
-
-test('files outside public are not served', async () => {
-  assert.equal((await fetch(`http://${base}/`)).status, 200);
-  assert.equal((await fetch(`http://${base}/..%2fpackage.json`)).status, 404);
-  assert.equal((await fetch(`http://${base}/%2e%2e%2fsrc%2fserver.ts`)).status, 404);
 });

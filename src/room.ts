@@ -12,7 +12,21 @@ export type Line = { score: Score; depth: number; pv: string[] };
 export type Analysis = { fen: string; lines: Line[]; threat?: string };
 export type Drawing = { orig: string; dest?: string; brush: string };
 
+/** Moves are space-separated UCI. `ply` is how many of them are on the board. */
+export type Game = { startFen: string; moves: string; ply: number };
+
+/** A room as stored. Drawings and analysis are JSON that names the position they belong to. */
+export type StoredRoom = {
+  owner: string;
+  game: Game;
+  studentsMove: boolean;
+  layers: Record<Layer, boolean>;
+  drawings?: string;
+  analysis?: string;
+};
+
 export type RoomState = {
+  owner: string;
   startFen: string;
   moves: string[];
   ply: number;
@@ -22,24 +36,9 @@ export type RoomState = {
   analysis?: Analysis;
 };
 
-export type ClientMessage =
-  | { t: 'join'; room: string; key?: string }
-  | { t: 'move'; uci: string; ply: number }
-  | { t: 'goto'; ply: number }
-  | { t: 'load'; fen: string }
-  | { t: 'studentsMove'; on: boolean }
-  | { t: 'layer'; layer: Layer; on: boolean }
-  | { t: 'draw'; drawings: Drawing[] }
-  | { t: 'analysis'; analysis: Analysis };
-
-export type ServerMessage =
-  | { t: 'state'; teacher: boolean; people: number; state: RoomState }
-  | { t: 'error'; message: string };
-
-export const newRoom = (): RoomState => ({
-  startFen: INITIAL_FEN,
-  moves: [],
-  ply: 0,
+export const newRoom = (owner: string): StoredRoom => ({
+  owner,
+  game: { startFen: INITIAL_FEN, moves: '', ply: 0 },
   studentsMove: false,
   layers: {
     best: true,
@@ -49,21 +48,20 @@ export const newRoom = (): RoomState => ({
     counts: false,
     values: false,
   },
-  drawings: [],
 });
 
 export const parsePosition = (fen: string) => parseFen(fen).chain((s) => Chess.fromSetup(s));
 
-export function positionAt(state: RoomState, ply = state.ply): Chess {
+export function positionAt(
+  state: Pick<RoomState, 'startFen' | 'moves' | 'ply'>,
+  ply = state.ply,
+): Chess {
   const pos = parsePosition(state.startFen).unwrap();
   for (const uci of state.moves.slice(0, ply)) pos.play(parseUci(uci)!);
   return pos;
 }
 
 export const fenOf = (pos: Chess) => makeFen(pos.toSetup());
-
-const isPly = (n: unknown, state: RoomState): n is number =>
-  Number.isInteger(n) && (n as number) >= 0 && (n as number) <= state.moves.length;
 
 const isUci = (s: unknown): s is string => typeof s === 'string' && parseUci(s) !== undefined;
 
@@ -85,52 +83,50 @@ const isAnalysis = (a: any): a is Analysis =>
       isScore(l?.score) && Number.isFinite(l.depth) && Array.isArray(l.pv) && l.pv.every(isUci),
   );
 
-/** Applies a message to the room. Returns false when it is malformed, stale or not allowed. */
-export function apply(state: RoomState, msg: ClientMessage, teacher: boolean): boolean {
-  const show = (ply: number) => {
-    state.ply = ply;
-    state.drawings = [];
-    state.analysis = undefined;
-    return true;
+function parseJson(text: unknown): any {
+  try {
+    return typeof text === 'string' ? JSON.parse(text) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The legal part of a stored game. Database rules can't judge chess moves, and students may write
+ * the game, so everything after the first illegal move is ignored.
+ */
+export function readGame(game: Game): Pick<RoomState, 'startFen' | 'moves' | 'ply'> {
+  const pos = parsePosition(game.startFen).unwrap();
+  const moves: string[] = [];
+  for (const uci of game.moves.split(' ').filter(Boolean)) {
+    const move = parseUci(uci);
+    if (!move || !isNormal(move) || !pos.isLegal(move)) break;
+    pos.play(move);
+    moves.push(uci);
+  }
+  return { startFen: game.startFen, moves, ply: Math.min(game.ply, moves.length) };
+}
+
+export function readRoom(stored: StoredRoom): RoomState {
+  const game = readGame(stored.game);
+  const fen = fenOf(positionAt(game));
+  const drawings = parseJson(stored.drawings);
+  const analysis = parseJson(stored.analysis);
+  return {
+    ...game,
+    owner: stored.owner,
+    studentsMove: stored.studentsMove,
+    layers: stored.layers,
+    drawings: drawings?.fen === fen ? drawings.shapes.filter(isDrawing) : [],
+    analysis: analysis?.fen === fen && isAnalysis(analysis) ? analysis : undefined,
   };
-  if (msg.t === 'move') {
-    if (!teacher && !state.studentsMove) return false;
-    if (msg.ply !== state.ply || !isUci(msg.uci)) return false;
-    const move = parseUci(msg.uci)!;
-    if (!isNormal(move) || !positionAt(state).isLegal(move)) return false;
-    state.moves = [...state.moves.slice(0, state.ply), makeUci(move)];
-    return show(state.ply + 1);
-  }
-  if (!teacher) return false;
-  switch (msg.t) {
-    case 'goto':
-      return isPly(msg.ply, state) && show(msg.ply);
-    case 'load': {
-      if (typeof msg.fen !== 'string') return false;
-      const pos = parsePosition(msg.fen.trim());
-      if (pos.isErr) return false;
-      state.startFen = fenOf(pos.unwrap());
-      state.moves = [];
-      return show(0);
-    }
-    case 'studentsMove':
-      if (typeof msg.on !== 'boolean') return false;
-      state.studentsMove = msg.on;
-      return true;
-    case 'layer':
-      if (!LAYERS.includes(msg.layer) || typeof msg.on !== 'boolean') return false;
-      state.layers[msg.layer] = msg.on;
-      return true;
-    case 'draw':
-      if (!Array.isArray(msg.drawings) || msg.drawings.length > 64) return false;
-      if (!msg.drawings.every(isDrawing)) return false;
-      state.drawings = msg.drawings.map(({ orig, dest, brush }) => ({ orig, dest, brush }));
-      return true;
-    case 'analysis':
-      if (!isAnalysis(msg.analysis) || msg.analysis.fen !== fenOf(positionAt(state))) return false;
-      state.analysis = msg.analysis;
-      return true;
-    default:
-      return false;
-  }
+}
+
+/** The game after `uci`, or undefined when it is illegal or the board has moved on from `ply`. */
+export function play(game: Game, uci: string, ply: number): Game | undefined {
+  const current = readGame(game);
+  const move = parseUci(uci);
+  if (current.ply !== ply || !move || !isNormal(move) || !positionAt(current).isLegal(move)) return;
+  const moves = [...current.moves.slice(0, ply), makeUci(move)];
+  return { startFen: game.startFen, moves: moves.join(' '), ply: ply + 1 };
 }

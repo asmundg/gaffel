@@ -1,0 +1,45 @@
+{
+  "rules": {
+    "teachers": {
+      "$uid": { ".read": "auth != null && auth.uid === $uid" }
+    },
+    "rooms": {
+      "$room": {
+        ".read": true,
+        ".write": "auth != null && root.child('teachers').child(auth.uid).val() === true && (!data.exists() || data.child('owner').val() === auth.uid)",
+        ".validate": "newData.hasChildren(['owner', 'game', 'studentsMove', 'layers'])",
+        "owner": { ".validate": "newData.val() === auth.uid" },
+        "game": {
+          ".write": "data.parent().child('studentsMove').val() === true && newData.child('startFen').val() === data.child('startFen').val() && newData.child('ply').val() === data.child('ply').val() + 1",
+          ".validate": "newData.hasChildren(['startFen', 'moves', 'ply'])",
+          "startFen": { ".validate": "newData.isString() && newData.val().length <= 120" },
+          "moves": {
+            ".validate": "newData.isString() && newData.val().length <= 6000 && newData.val().matches(/^[a-h1-8qrbn ]*$/)"
+          },
+          "ply": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1200"
+          },
+          "$other": { ".validate": false }
+        },
+        "studentsMove": { ".validate": "newData.isBoolean()" },
+        "layers": {
+          "$layer": {
+            ".validate": "newData.isBoolean() && $layer.matches(/^(best|threats|tactics|hanging|counts|values)$/)"
+          }
+        },
+        "drawings": { ".validate": "newData.isString() && newData.val().length <= 8000" },
+        "analysis": { ".validate": "newData.isString() && newData.val().length <= 4000" },
+        "$other": { ".validate": false }
+      }
+    },
+    "people": {
+      "$room": {
+        ".read": true,
+        "$connection": {
+          ".write": "!newData.exists() || root.child('rooms').child($room).exists()",
+          ".validate": "newData.val() === true"
+        }
+      }
+    }
+  }
+}

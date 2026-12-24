@@ -6,16 +6,16 @@ import { chessgroundDests, chessgroundMove } from 'chessops/compat';
 import { makeSan, makeSanVariation } from 'chessops/san';
 import type { Color, Move, NormalMove, Square } from 'chessops/types';
 import { makeUci, opposite, parseSquare, parseUci, squareRank } from 'chessops/util';
+import { createRoom, joinRoom, onUser, signIn, type RoomLink } from './backend.ts';
 import { Engine } from './engine.ts';
 import {
   fenOf,
+  parsePosition,
   LAYERS,
   positionAt,
-  type ClientMessage,
   type Layer,
   type RoomState,
   type Score,
-  type ServerMessage,
 } from './room.ts';
 import { BRUSHES, buildShapes } from './shapes.ts';
 import {
@@ -43,12 +43,22 @@ let inspected: Square | undefined;
 let orientation: Color = 'white';
 let engine: Engine | undefined;
 let analysedFen = '';
-let socket: WebSocket;
+let link: RoomLink;
+let people = 0;
+let connected = false;
 
-const send = (msg: ClientMessage) => {
-  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
-};
+/** Runs a write to the room. A refused one leaves the board out of step, so redraw the truth. */
+const write = (change: Promise<unknown>) =>
+  change.catch((error: Error) => {
+    status(`Not saved: ${error.message}`);
+    render();
+  });
 const status = (text: string) => ($('status').textContent = text);
+
+const room = location.hash.slice(1);
+const inRoom = /^[\w-]+$/.test(room);
+// The board measures itself when created, so it has to be visible by then.
+document.querySelector('main')!.hidden = !inRoom;
 
 const ground = Chessground($('board'), {
   animation: { duration: 180 },
@@ -63,11 +73,13 @@ const ground = Chessground($('board'), {
   drawable: {
     brushes: BRUSHES,
     onChange: (shapes) => {
-      if (teacher)
-        send({
-          t: 'draw',
-          drawings: shapes.map((s) => ({ orig: s.orig, dest: s.dest, brush: s.brush ?? 'green' })),
-        });
+      if (teacher && state)
+        write(
+          link.draw(
+            fenOf(positionAt(state)),
+            shapes.map((s) => ({ orig: s.orig, dest: s.dest, brush: s.brush ?? 'green' })),
+          ),
+        );
     },
   },
 });
@@ -79,7 +91,7 @@ async function onMove(orig: Key, dest: Key) {
   const pawn = pos.board.pawn.has(parseSquare(orig)!);
   const lastRank = [0, 7].includes(squareRank(parseSquare(dest)!));
   const promotion = pawn && lastRank ? await askPromotion() : '';
-  send({ t: 'move', uci: orig + dest + promotion, ply });
+  write(link.move(orig + dest + promotion, ply).then((played) => played || render()));
 }
 
 function askPromotion(): Promise<string> {
@@ -166,7 +178,7 @@ function renderMoves() {
       const button = document.createElement('button');
       button.disabled = !teacher;
       button.className = ply === state!.ply ? 'current' : '';
-      button.onclick = () => send({ t: 'goto', ply });
+      button.onclick = () => write(link.goto(ply));
       if (ply === 0) button.textContent = uci;
       else {
         const move = parseUci(uci)!;
@@ -239,37 +251,66 @@ function render() {
   if (teacher && fen !== analysedFen) {
     analysedFen = fen;
     engine ??= new Engine((message) => status(`Engine error: ${message}`));
-    engine.analyse(pos, (analysis) => send({ t: 'analysis', analysis }));
+    engine.analyse(pos, (analysis) => write(link.analysis(analysis)));
   }
 }
 
-function connect(room: string, key?: string) {
-  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  let gone = false;
-  socket.onopen = () => send({ t: 'join', room, key });
-  socket.onmessage = (e) => {
-    const msg: ServerMessage = JSON.parse(e.data);
-    if (msg.t === 'error') {
-      gone = true;
-      return status(msg.message);
-    }
-    teacher = msg.teacher;
-    const moved = state && (state.ply !== msg.state.ply || state.startFen !== msg.state.startFen);
-    if (moved) inspected = undefined;
-    state = msg.state;
+function showStatus() {
+  if (!connected) return status('Connecting…');
+  status(`${teacher ? 'Teacher' : 'Student'}, ${people} in the room`);
+}
+
+function openRoom(room: string) {
+  let uid: string | undefined;
+  const update = () => {
+    if (!state) return;
+    teacher = uid === state.owner;
     document.body.classList.toggle('teacher', teacher);
+    $('room-sign-in').hidden = teacher || uid !== undefined;
     for (const el of document.querySelectorAll<HTMLInputElement>('#layers input'))
       el.disabled = !teacher;
-    status(`${teacher ? 'Teacher' : 'Student'}, ${msg.people} in the room`);
+    showStatus();
     render();
   };
-  socket.onclose = () => {
-    if (gone) return;
-    status('Reconnecting…');
-    // The position may have moved on while we were away, so analyse it again.
-    analysedFen = '';
-    setTimeout(() => connect(room, key), 1000);
-  };
+  link = joinRoom(room, {
+    room: (next) => {
+      if (!next) return status('This room does not exist');
+      if (state && (state.ply !== next.ply || state.startFen !== next.startFen))
+        inspected = undefined;
+      state = next;
+      update();
+    },
+    people: (count) => {
+      people = count;
+      showStatus();
+    },
+    connected: (now) => {
+      connected = now;
+      showStatus();
+    },
+  });
+  setUpControls(room);
+  onUser((user) => {
+    uid = user?.uid;
+    update();
+  });
+  $('room-sign-in').onclick = () => signIn().catch((e: Error) => status(e.message));
+}
+
+function openHome() {
+  $('home').hidden = false;
+  const say = (text: string) => ($('home-status').textContent = text);
+  onUser((user) => {
+    say('A shared chess board that shows what is going on.');
+    $('sign-in').hidden = user !== null;
+    $('new-room').hidden = user === null;
+    $('new-room').onclick = () =>
+      createRoom(user!.uid).then(
+        (room) => (location.hash = room),
+        () => say('This account is not allowed to create rooms.'),
+      );
+  });
+  $('sign-in').onclick = () => signIn().catch((e: Error) => say(e.message));
 }
 
 function setUpControls(room: string) {
@@ -279,7 +320,7 @@ function setUpControls(room: string) {
       const input = document.createElement('input');
       input.type = 'checkbox';
       input.id = `layer-${layer}`;
-      input.onchange = () => send({ t: 'layer', layer, on: input.checked });
+      input.onchange = () => write(link.layer(layer, input.checked));
       const swatch = document.createElement('i');
       swatch.className = `swatch ${layer}`;
       label.append(input, swatch, LAYER_NAMES[layer]);
@@ -287,11 +328,11 @@ function setUpControls(room: string) {
     }),
   );
   $<HTMLInputElement>('students-move').onchange = (e) =>
-    send({ t: 'studentsMove', on: (e.target as HTMLInputElement).checked });
+    write(link.studentsMove((e.target as HTMLInputElement).checked));
   const go = (delta: number) => {
     if (!teacher || !state) return;
     const ply = state.ply + delta;
-    if (ply >= 0 && ply <= state.moves.length) send({ t: 'goto', ply });
+    if (ply >= 0 && ply <= state.moves.length) write(link.goto(ply));
   };
   $('back').onclick = () => go(-1);
   $('forward').onclick = () => go(1);
@@ -306,24 +347,18 @@ function setUpControls(room: string) {
   };
   $<HTMLFormElement>('load').onsubmit = (e) => {
     e.preventDefault();
-    analysedFen = ''; // Loading clears the analysis, even when the position is the same.
-    send({ t: 'load', fen: $<HTMLInputElement>('fen').value });
+    const pos = parsePosition($<HTMLInputElement>('fen').value.trim());
+    if (pos.isErr) return status('That FEN is not a valid position');
+    write(link.load(fenOf(pos.unwrap())));
   };
-  const link = `${location.origin}/#${room}`;
-  $<HTMLInputElement>('student-link').value = link;
+  const address = `${location.origin}/#${room}`;
+  $<HTMLInputElement>('student-link').value = address;
   $('copy').onclick = async () => {
-    await navigator.clipboard.writeText(link);
+    await navigator.clipboard.writeText(address);
     $('copy').textContent = 'Copied';
   };
 }
 
-if (!location.hash) {
-  const res = await fetch('/rooms', { method: 'POST' });
-  if (!res.ok) throw new Error(`Could not create a room: ${await res.text()}`);
-  const { room, key } = await res.json();
-  history.replaceState(null, '', `/#${room}/${key}`);
-}
-const [room, key] = location.hash.slice(1).split('/');
-setUpControls(room);
-connect(room, key);
+if (inRoom) openRoom(room);
+else openHome();
 window.addEventListener('hashchange', () => location.reload());

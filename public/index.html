@@ -3,12 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Chessroom</title>
+    <title>Gaffel</title>
     <link rel="icon" href="/pieces/wN.svg" />
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <main>
+    <div id="home" hidden>
+      <h1>Gaffel</h1>
+      <p id="home-status" role="status">Loading…</p>
+      <button id="sign-in" hidden>Sign in to teach</button>
+      <button id="new-room" hidden>New room</button>
+    </div>
+    <main hidden>
       <div id="eval" aria-label="Evaluation">
         <div id="eval-white"></div>
         <span id="eval-text">…</span>
@@ -54,6 +60,7 @@
           </form>
         </section>
         <p class="hint" id="fen-text"></p>
+        <button id="room-sign-in" hidden>Teacher sign-in</button>
       </aside>
     </main>
     <dialog id="promotion">
