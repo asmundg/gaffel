@@ -4,11 +4,14 @@ import { Chess } from 'chessops/chess';
 import { parseFen } from 'chessops/fen';
 import type { NormalMove } from 'chessops/types';
 import { makeSquare, makeUci, parseSquare, parseUci } from 'chessops/util';
+import { newRoom } from '../src/room.ts';
+import { buildShapes } from '../src/shapes.ts';
 import {
   attackersOf,
   describe,
   exchange,
   findTactics,
+  hangingNow,
   hangingPieces,
   threats,
   tacticsCreatedBy,
@@ -102,4 +105,20 @@ test('captures the opponent could win material with next', () => {
   assert.deepEqual(found('r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 2 3'), []);
   // The pawn takes rather than the queen, and it promotes.
   assert.deepEqual(found('1r5k/P7/8/8/8/1Q6/8/K7 b - - 0 1'), ['a7b8q']);
+});
+
+test('a check is a threat, and limits what can be taken now', () => {
+  const pos = position('rn2kb2/ppp4p/4Q1p1/3p4/8/8/PPPP3P/RNB1KB1q b q - 1 12');
+  const [shape] = buildShapes(pos, undefined, newRoom().layers, undefined, 'white');
+  assert.equal(shape.customSvg!.html.match(/<polygon[^>]*#d63031/g)?.length, 1);
+  // The queen could win h2, but Black has to answer the check first.
+  assert.deepEqual(hangingPieces(pos.board).map(makeSquare), ['h2']);
+  assert.deepEqual(hangingNow(pos), []);
+  // Checked by the bishop, with a rook the knight can take afterwards.
+  const both = position('4k3/8/8/1B6/8/5N2/7r/6K1 b - - 0 1');
+  assert.deepEqual(hangingNow(both).map(makeSquare), ['h2']);
+  assert.deepEqual(
+    threats(both).map((m) => makeSquare(m.to)),
+    ['h2'],
+  );
 });

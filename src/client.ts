@@ -19,14 +19,7 @@ import {
   type Score,
 } from './room.ts';
 import { buildShapes } from './shapes.ts';
-import {
-  describe,
-  findTactics,
-  hangingPieces,
-  tacticsCreatedBy,
-  threats,
-  VALUE,
-} from './tactics.ts';
+import { describe, findTactics, hangingNow, tacticsCreatedBy, threats, VALUE } from './tactics.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const LAYER_NAMES: Record<Layer, string> = {
@@ -128,12 +121,14 @@ function renderNotes(pos: Chess) {
   const notes: string[] = [];
   if (layers.tactics) notes.push(...findTactics(pos.board).map((t) => describe(pos.board, t)));
   if (layers.hanging)
-    for (const sq of hangingPieces(pos.board)) {
+    for (const sq of hangingNow(pos)) {
       const piece = pos.board.get(sq)!;
       const owner = piece.color === 'white' ? 'White' : 'Black';
       notes.push(`${owner}'s ${piece.role} on ${squareName(sq)} can be won`);
     }
   if (layers.threats) {
+    for (const sq of pos.ctx().checkers)
+      notes.push(`Check from the ${pos.board.getRole(sq)} on ${squareName(sq)}`);
     const free = pos.clone();
     free.turn = opposite(pos.turn);
     for (const move of threats(pos, analysis?.threat))
@@ -188,6 +183,11 @@ function renderMoves() {
       return button;
     }),
   );
+  // Scrolls only the list, where scrollIntoView could move the whole page on a phone.
+  const current = $('moves').children[state!.ply].getBoundingClientRect();
+  const view = $('moves').getBoundingClientRect();
+  if (current.bottom > view.bottom) $('moves').scrollTop += current.bottom - view.bottom;
+  if (current.top < view.top) $('moves').scrollTop += current.top - view.top;
 }
 
 function render() {

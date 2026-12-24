@@ -76,6 +76,18 @@ export function hangingPieces(board: Board): Square[] {
     .map(([sq]) => sq);
 }
 
+/** Hanging pieces, leaving out those the side to move can't take because it has to answer a check. */
+export function hangingNow(pos: Position): Square[] {
+  const { board, turn } = pos;
+  return hangingPieces(board).filter(
+    (sq) =>
+      board.getColor(sq) === turn ||
+      [...attackersOf(board, sq, turn)].some(
+        (from) => exchange(board, sq, turn, from) > 0 && pos.dests(from).has(sq),
+      ),
+  );
+}
+
 function lineTactic(board: Board, by: Square, front: Square): Tactic | undefined {
   const piece = board.get(by)!;
   const enemy = opposite(piece.color);
@@ -167,7 +179,6 @@ export function threatenedTactics(pos: Position): { move: NormalMove; tactic: Ta
 
 /** The best capture of each piece the side that just moved would win material by taking next. */
 function threatenedCaptures(pos: Position): NormalMove[] {
-  if (pos.isCheck()) return [];
   const { board, turn } = pos;
   const by = opposite(turn);
   return hangingPieces(board)

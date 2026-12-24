@@ -4,7 +4,7 @@ import type { Color, Square } from 'chessops/types';
 import { opposite, parseSquare, squareFile, squareRank } from 'chessops/util';
 import { layOut, type Arrow, type Point } from './arrows.ts';
 import type { Analysis, Layer } from './room.ts';
-import { attackersOf, findTactics, hangingPieces, threats, VALUE } from './tactics.ts';
+import { attackersOf, findTactics, hangingNow, threats, VALUE } from './tactics.ts';
 
 type Style = { color: string; opacity: number; width: number };
 
@@ -74,17 +74,19 @@ export function buildShapes(
       .map((line, i) => uciArrow(line.pv[0], `best${i + 1}` as StyledArrow['style']))
       .reverse()
       .forEach((s) => arrows.push(s));
-  if (layers.threats)
+  if (layers.threats) {
     for (const { from, to } of threats(pos, analysis?.threat))
       arrows.push({ from, to, style: 'threat' });
+    for (const from of pos.ctx().checkers)
+      arrows.push({ from, to: board.kingOf(pos.turn)!, style: 'threat' });
+  }
   if (layers.tactics)
     for (const t of findTactics(board)) {
       // A pin or skewer is one line through both pieces. A fork fans out.
       const ends = t.kind === 'fork' ? t.targets : t.targets.slice(-1);
       for (const to of ends) arrows.push({ from: t.by, to, style: t.kind });
     }
-  if (layers.hanging)
-    for (const sq of hangingPieces(board)) badge(sq, pill(72, 2, 26, '#d63031', '!'));
+  if (layers.hanging) for (const sq of hangingNow(pos)) badge(sq, pill(72, 2, 26, '#d63031', '!'));
   for (const [sq, piece] of board) {
     if (layers.values && piece.role !== 'king')
       badge(sq, pill(2, 72, 26, '#444', String(VALUE[piece.role])));
