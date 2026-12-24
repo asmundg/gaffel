@@ -17,7 +17,7 @@ import {
   type RoomState,
   type Score,
 } from './room.ts';
-import { BRUSHES, buildShapes } from './shapes.ts';
+import { buildShapes } from './shapes.ts';
 import {
   describe,
   findTactics,
@@ -71,7 +71,6 @@ const ground = Chessground($('board'), {
     },
   },
   drawable: {
-    brushes: BRUSHES,
     onChange: (shapes) => {
       if (teacher && state)
         write(
@@ -109,7 +108,7 @@ const whiteShare = (s: Score) =>
   'mate' in s ? (s.mate > 0 ? 100 : 0) : 100 / (1 + Math.exp(-0.00368208 * s.cp));
 
 function drawShapes(pos: Chess) {
-  ground.setAutoShapes(buildShapes(pos, state!.analysis, state!.layers, inspected));
+  ground.setAutoShapes(buildShapes(pos, state!.analysis, state!.layers, inspected, orientation));
 }
 
 function list(id: string, items: (string | Node)[]) {

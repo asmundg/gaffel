@@ -1,45 +1,56 @@
-import type { DrawBrushes, DrawShape } from '@lichess-org/chessground/draw';
-import type { Key } from '@lichess-org/chessground/types';
+import type { DrawShape } from '@lichess-org/chessground/draw';
 import type { Chess } from 'chessops/chess';
-import type { Square } from 'chessops/types';
-import { makeSquare, makeUci, opposite } from 'chessops/util';
+import type { Color, Square } from 'chessops/types';
+import { makeUci, opposite, parseSquare, squareFile, squareRank } from 'chessops/util';
+import { layOut, type Arrow, type Point } from './arrows.ts';
 import type { Analysis, Layer } from './room.ts';
 import { attackersOf, findTactics, hangingPieces, threatenedTactics, VALUE } from './tactics.ts';
 
-const brush = (key: string, color: string, opacity: number, lineWidth: number) => ({
-  key,
-  color,
-  opacity,
-  lineWidth,
+type Style = { color: string; opacity: number; width: number };
+
+/** Widths are in squares. */
+const STYLES = {
+  best1: { color: '#2b7fd9', opacity: 0.92, width: 0.13 },
+  best2: { color: '#2b7fd9', opacity: 0.65, width: 0.1 },
+  best3: { color: '#2b7fd9', opacity: 0.45, width: 0.08 },
+  threat: { color: '#d63031', opacity: 0.9, width: 0.12 },
+  fork: { color: '#f08c00', opacity: 0.9, width: 0.1 },
+  pin: { color: '#8e44ad', opacity: 0.9, width: 0.1 },
+  skewer: { color: '#d6338a', opacity: 0.9, width: 0.1 },
+  attacker: { color: '#d63031', opacity: 0.75, width: 0.07 },
+  defender: { color: '#0b8f6a', opacity: 0.85, width: 0.07 },
+} satisfies Record<string, Style>;
+
+type StyledArrow = Arrow & { style: keyof typeof STYLES };
+
+const uciArrow = (uci: string, style: StyledArrow['style']): StyledArrow => ({
+  from: parseSquare(uci.slice(0, 2))!,
+  to: parseSquare(uci.slice(2, 4))!,
+  style,
 });
 
-export const BRUSHES: DrawBrushes = {
-  green: brush('g', '#15781B', 0.9, 10),
-  red: brush('r', '#882020', 0.9, 10),
-  blue: brush('b', '#003088', 0.9, 10),
-  yellow: brush('y', '#e68f00', 0.9, 10),
-  best1: brush('b1', '#2b7fd9', 0.95, 10),
-  best2: brush('b2', '#2b7fd9', 0.6, 8),
-  best3: brush('b3', '#2b7fd9', 0.45, 6),
-  threat: brush('th', '#d63031', 0.95, 9),
-  fork: brush('fo', '#f08c00', 0.9, 8),
-  pin: brush('pi', '#8e44ad', 0.9, 7),
-  skewer: brush('sk', '#d6338a', 0.9, 7),
-  attacker: brush('at', '#d63031', 0.7, 5),
-  defender: brush('de', '#0b8f6a', 0.8, 5),
-};
-
-const key = (sq: Square) => makeSquare(sq) as Key;
-const arrow = (from: Square, to: Square, brush: string): DrawShape => ({
-  orig: key(from),
-  dest: key(to),
-  brush,
-});
-const uciArrow = (uci: string, brush: string): DrawShape => ({
-  orig: uci.slice(0, 2) as Key,
-  dest: uci.slice(2, 4) as Key,
-  brush,
-});
+/** An arrow as one outline, in hundredths of a square, so that its opacity is even. */
+function arrowSvg([x1, y1]: Point, [x2, y2]: Point, { color, opacity, width }: Style): string {
+  const length = Math.hypot(x2 - x1, y2 - y1);
+  const [ux, uy] = [(x2 - x1) / length, (y2 - y1) / length];
+  const half = width / 2;
+  const wing = width * 1.25;
+  const neck = length - Math.min(width * 2.1, length * 0.6);
+  const points = [
+    [0, half],
+    [neck, half],
+    [neck, wing],
+    [length, 0],
+    [neck, -wing],
+    [neck, -half],
+    [0, -half],
+  ].map(([along, side]) =>
+    [x1 + ux * along - uy * side, y1 + uy * along + ux * side]
+      .map((n) => (n * 100).toFixed(1))
+      .join(),
+  );
+  return `<polygon points="${points.join(' ')}" fill="${color}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round" opacity="${opacity}"/>`;
+}
 
 const pill = (x: number, y: number, width: number, fill: string, text: string) =>
   `<rect x="${x}" y="${y}" width="${width}" height="26" rx="13" fill="${fill}" stroke="#fff" stroke-width="2"/>` +
@@ -50,27 +61,29 @@ export function buildShapes(
   analysis: Analysis | undefined,
   layers: Record<Layer, boolean>,
   inspected: Square | undefined,
+  orientation: Color,
 ): DrawShape[] {
   const { board } = pos;
-  const shapes: DrawShape[] = [];
+  // Later arrows are drawn on top.
+  const arrows: StyledArrow[] = [];
   const badges = new Map<Square, string>();
   const badge = (sq: Square, html: string) => badges.set(sq, (badges.get(sq) ?? '') + html);
 
   if (layers.best)
     analysis?.lines
-      .map((line, i) => uciArrow(line.pv[0], `best${i + 1}`))
+      .map((line, i) => uciArrow(line.pv[0], `best${i + 1}` as StyledArrow['style']))
       .reverse()
-      .forEach((s) => shapes.push(s));
+      .forEach((s) => arrows.push(s));
   if (layers.threats) {
     const moves = new Set(threatenedTactics(pos).map((t) => makeUci(t.move)));
     if (analysis?.threat) moves.add(analysis.threat);
-    for (const uci of moves) shapes.push(uciArrow(uci, 'threat'));
+    for (const uci of moves) arrows.push(uciArrow(uci, 'threat'));
   }
   if (layers.tactics)
     for (const t of findTactics(board)) {
       // A pin or skewer is one line through both pieces. A fork fans out.
       const ends = t.kind === 'fork' ? t.targets : t.targets.slice(-1);
-      for (const to of ends) shapes.push(arrow(t.by, to, t.kind));
+      for (const to of ends) arrows.push({ from: t.by, to, style: t.kind });
     }
   if (layers.hanging)
     for (const sq of hangingPieces(board)) badge(sq, pill(72, 2, 26, '#d63031', '!'));
@@ -90,11 +103,24 @@ export function buildShapes(
   if (layers.counts && inspected !== undefined) {
     const owner = board.getColor(inspected) ?? pos.turn;
     for (const from of attackersOf(board, inspected, opposite(owner)))
-      shapes.push(arrow(from, inspected, 'attacker'));
+      arrows.push({ from, to: inspected, style: 'attacker' });
     for (const from of attackersOf(board, inspected, owner))
-      shapes.push(arrow(from, inspected, 'defender'));
+      arrows.push({ from, to: inspected, style: 'defender' });
   }
-  for (const [sq, html] of badges)
-    shapes.push({ orig: key(sq), customSvg: { html, center: 'orig' } });
-  return shapes;
+
+  // Everything goes in one drawing, because the board adds new shapes on top of the ones it kept,
+  // which would put fresh arrows over the badges. Its origin is the top left corner of a1.
+  const view = orientation === 'white' ? 1 : -1;
+  const toSvg = ([x, y]: Point): Point => [0.5 + view * x, 0.5 - view * y];
+  const placed = layOut(arrows);
+  const html = [
+    ...arrows.map((a, i) =>
+      arrowSvg(toSvg(placed[i].start), toSvg(placed[i].end), STYLES[a.style]),
+    ),
+    ...[...badges].map(([sq, badge]) => {
+      const [x, y] = toSvg([squareFile(sq), squareRank(sq)]);
+      return `<g transform="translate(${x * 100 - 50} ${y * 100 - 50})">${badge}</g>`;
+    }),
+  ].join('');
+  return html ? [{ orig: 'a1', customSvg: { html, center: 'orig' } }] : [];
 }
