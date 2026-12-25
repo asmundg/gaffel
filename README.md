@@ -29,7 +29,12 @@ with workload identity federation, so the repo holds no key.
 ## Use it
 
 Create a room and send its link to the others. Draw arrows and circles with the right mouse button, or
-press Draw first on a touch screen.
+press Draw first on a touch screen. Draw the same arrow again to remove it.
+
+Every position has its own note and drawings. A dot in the move list marks the moves that have one.
+
+Playing a different move starts a side line, and the game stays as it was. You can delete a side line or
+make it the main line.
 
 ## How it works
 
@@ -41,6 +46,8 @@ press Draw first on a touch screen.
   along lines and playing out captures on one square.
 - Red threat arrows show what the opponent could do next: captures that win material, forks and
   skewers, and Stockfish's best move if the side to move passed.
+- A game is stored as text: the main line, then each side line in full, separated by commas.
+- Notes are stored by position, so they show in every line that reaches it.
 - `database.rules.json` limits what a room can hold, and stops rooms from being listed or deleted.
 - The rules can't judge chess, so each browser ignores everything after an illegal move.
 

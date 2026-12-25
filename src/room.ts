@@ -12,26 +12,38 @@ export type Line = { score: Score; depth: number; pv: string[] };
 export type Analysis = { fen: string; lines: Line[]; threat?: string };
 export type Drawing = { orig: string; dest?: string; brush: string };
 
-/** Moves are space-separated UCI. `ply` is how many of them are on the board. */
-export type Game = { startFen: string; moves: string; ply: number };
+/**
+ * Lines are separated by commas and hold space-separated UCI moves. The first is the main line. Side
+ * lines repeat the moves they share with it, so each one is complete. `line` and `ply` say which
+ * line is on the board and how many of its moves. Rooms made before side lines have no `line`.
+ */
+export type Game = { startFen: string; moves: string; line?: number; ply: number };
 
-/** A room as stored. Drawings are JSON that names the position they belong to. */
+/** Notes are stored by position, under `noteKey`. Drawings are a JSON array. */
 export type StoredRoom = {
   game: Game;
   layers: Record<Layer, boolean>;
-  drawings?: string;
+  notes?: Record<string, { text?: string; drawings?: string }>;
 };
 
-export type RoomState = {
+export type Note = { text: string; drawings: Drawing[] };
+
+/** `moves` is the line on the board. */
+export type GameState = {
   startFen: string;
+  lines: string[][];
+  line: number;
   moves: string[];
   ply: number;
+};
+
+export type RoomState = GameState & {
   layers: Record<Layer, boolean>;
-  drawings: Drawing[];
+  notes: Record<string, Note>;
 };
 
 export const newRoom = (): StoredRoom => ({
-  game: { startFen: INITIAL_FEN, moves: '', ply: 0 },
+  game: { startFen: INITIAL_FEN, moves: '', line: 0, ply: 0 },
   layers: {
     best: true,
     threats: true,
@@ -45,7 +57,7 @@ export const newRoom = (): StoredRoom => ({
 export const parsePosition = (fen: string) => parseFen(fen).chain((s) => Chess.fromSetup(s));
 
 export function positionAt(
-  state: Pick<RoomState, 'startFen' | 'moves' | 'ply'>,
+  state: Pick<GameState, 'startFen' | 'moves' | 'ply'>,
   ply = state.ply,
 ): Chess {
   const pos = parsePosition(state.startFen).unwrap();
@@ -54,6 +66,9 @@ export function positionAt(
 }
 
 export const fenOf = (pos: Chess) => makeFen(pos.toSetup());
+
+/** Database keys can't hold a slash. */
+export const noteKey = (fen: string) => fen.replaceAll('/', '_');
 
 const isDrawing = (d: any): d is Drawing =>
   typeof d?.orig === 'string' &&
@@ -70,36 +85,90 @@ function parseJson(text: unknown): any {
 }
 
 /**
- * The legal part of a stored game. Database rules can't judge chess moves, so everything after the first illegal move is ignored.
+ * The legal part of a line. Database rules can't judge chess moves, so everything after the first
+ * illegal move is ignored.
  */
-export function readGame(game: Game): Pick<RoomState, 'startFen' | 'moves' | 'ply'> {
-  const pos = parsePosition(game.startFen).unwrap();
+function readLine(startFen: string, text: string): string[] {
+  const pos = parsePosition(startFen).unwrap();
   const moves: string[] = [];
-  for (const uci of game.moves.split(' ').filter(Boolean)) {
+  for (const uci of text.split(' ').filter(Boolean)) {
     const move = parseUci(uci);
     if (!move || !isNormal(move) || !pos.isLegal(move)) break;
     pos.play(move);
     moves.push(uci);
   }
-  return { startFen: game.startFen, moves, ply: Math.min(game.ply, moves.length) };
+  return moves;
+}
+
+export function readGame({ startFen, moves, line = 0, ply }: Game): GameState {
+  const lines = moves.split(',').map((text) => readLine(startFen, text));
+  const at = lines[line] ? line : 0;
+  return { startFen, lines, line: at, moves: lines[at], ply: Math.min(ply, lines[at].length) };
 }
 
 export function readRoom(stored: StoredRoom): RoomState {
-  const game = readGame(stored.game);
-  const fen = fenOf(positionAt(game));
-  const drawings = parseJson(stored.drawings);
-  return {
-    ...game,
-    layers: stored.layers,
-    drawings: drawings?.fen === fen ? drawings.shapes.filter(isDrawing) : [],
-  };
+  const notes = Object.entries(stored.notes ?? {}).map(([key, { text = '', drawings }]) => {
+    const shapes = parseJson(drawings);
+    return [key, { text, drawings: Array.isArray(shapes) ? shapes.filter(isDrawing) : [] }];
+  });
+  return { ...readGame(stored.game), layers: stored.layers, notes: Object.fromEntries(notes) };
 }
 
-/** The game after `uci`, or undefined when it is illegal or the board has moved on from `ply`. */
-export function play(game: Game, uci: string, ply: number): Game | undefined {
-  const current = readGame(game);
+const store = (startFen: string, lines: string[][], line: number, ply: number): Game => ({
+  startFen,
+  moves: lines.map((moves) => moves.join(' ')).join(','),
+  line,
+  ply,
+});
+
+function sharedMoves(a: string[], b: string[]): number {
+  const end = a.findIndex((uci, i) => uci !== b[i]);
+  return end < 0 ? a.length : end;
+}
+
+/** For each line, the earlier line it leaves and after how many moves. The main line leaves nothing. */
+export const branches = (lines: string[][]): { parent: number; ply: number }[] =>
+  lines.map((moves, i) => {
+    let best = { parent: 0, ply: 0 };
+    for (let parent = 0; parent < i; parent++) {
+      const ply = sharedMoves(lines[parent], moves);
+      if (ply > best.ply) best = { parent, ply };
+    }
+    return best;
+  });
+
+/** Moves that a side line shares with another count as that other line's, so forward follows it. */
+export function goto(game: Game, line: number, ply: number): Game {
+  const { startFen, lines } = readGame(game);
+  const left = branches(lines);
+  while (line && ply <= left[line].ply) line = left[line].parent;
+  return store(startFen, lines, line, ply);
+}
+
+/** The game after `uci`, or undefined when it is illegal or the board no longer shows `fen`. */
+export function play(game: Game, uci: string, fen: string): Game | undefined {
+  const { startFen, lines, line, moves, ply } = readGame(game);
+  const pos = positionAt({ startFen, moves, ply });
   const move = parseUci(uci);
-  if (current.ply !== ply || !move || !isNormal(move) || !positionAt(current).isLegal(move)) return;
-  const moves = [...current.moves.slice(0, ply), makeUci(move)];
-  return { startFen: game.startFen, moves: moves.join(' '), ply: ply + 1 };
+  if (fenOf(pos) !== fen || !move || !isNormal(move) || !pos.isLegal(move)) return;
+  const path = [...moves.slice(0, ply), makeUci(move)];
+  const known = lines.findIndex((other) => sharedMoves(path, other) === path.length);
+  if (known >= 0) return goto(game, known, path.length);
+  if (ply === moves.length) return store(startFen, lines.with(line, path), line, path.length);
+  return store(startFen, [...lines, path], lines.length, path.length);
+}
+
+/** Removes the side line on the board and goes back to where it left. */
+export function deleteLine(game: Game): Game | undefined {
+  const { startFen, lines, line } = readGame(game);
+  if (!line) return;
+  const { parent, ply } = branches(lines)[line];
+  return goto(store(startFen, lines.toSpliced(line, 1), parent, ply), parent, ply);
+}
+
+/** Swaps the side line on the board with the main line. */
+export function makeMain(game: Game): Game | undefined {
+  const { startFen, lines, line, ply } = readGame(game);
+  if (!line) return;
+  return store(startFen, lines.with(line, lines[0]).with(0, lines[line]), 0, ply);
 }

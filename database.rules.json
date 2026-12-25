@@ -11,7 +11,10 @@
             ".validate": "newData.isString() && newData.val().length <= 120"
           },
           "moves": {
-            ".validate": "newData.isString() && newData.val().length <= 6000 && newData.val().matches(/^[a-h1-8qrbn ]*$/)"
+            ".validate": "newData.isString() && newData.val().length <= 20000 && newData.val().matches(/^[a-h1-8qrbn ,]*$/)"
+          },
+          "line": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000"
           },
           "ply": {
             ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1200"
@@ -25,8 +28,19 @@
             ".validate": "newData.isBoolean() && $layer.matches(/^(best|threats|tactics|hanging|counts|values)$/)"
           }
         },
-        "drawings": {
-          ".validate": "newData.isString() && newData.val().length <= 8000"
+        "notes": {
+          "$position": {
+            ".validate": "$position.matches(/^[1-8pnbrqkPNBRQK_]+ [wb] [KQkq-]+ [a-h1-8-]+ [0-9]+ [0-9]+$/)",
+            "text": {
+              ".validate": "newData.isString() && newData.val().length <= 2000"
+            },
+            "drawings": {
+              ".validate": "newData.isString() && newData.val().length <= 8000"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
         },
         "$other": {
           ".validate": false

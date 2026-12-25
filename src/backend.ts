@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import {
+  child,
   getDatabase,
   onDisconnect,
   onValue,
@@ -10,7 +11,11 @@ import {
   update,
 } from 'firebase/database';
 import {
+  deleteLine,
+  goto,
+  makeMain,
   newRoom,
+  noteKey,
   play,
   readRoom,
   type Drawing,
@@ -60,21 +65,29 @@ export function joinRoom(
     await set(me, true);
   });
 
-  const setGame = (value: Game) => set(game, value);
-  let latest: Game | undefined;
-  onValue(game, (snapshot) => (latest = snapshot.val() ?? undefined));
+  /** Resolves to false when the change no longer fits, such as when someone else moved first. */
+  const change = async (next: (current: Game) => Game | undefined): Promise<boolean> => {
+    const { committed } = await runTransaction(game, (current: Game | null) =>
+      current ? next(current) : current,
+    );
+    return committed;
+  };
+  // Holds the game locally, so that transactions start from it and not from an empty guess.
+  onValue(game, () => {});
   return {
-    /** Resolves to false when the move is illegal or someone else moved first. */
-    move: async (uci: string, ply: number): Promise<boolean> => {
-      const { committed } = await runTransaction(game, (current: Game | null) =>
-        current ? play(current, uci, ply) : current,
-      );
-      return committed;
-    },
-    goto: (ply: number) => setGame({ ...latest!, ply }),
-    load: (startFen: string) => setGame({ startFen, moves: '', ply: 0 }),
+    move: (uci: string, fen: string) => change((current) => play(current, uci, fen)),
+    goto: (line: number, ply: number) => change((current) => goto(current, line, ply)),
+    deleteLine: () => change(deleteLine),
+    makeMain: () => change(makeMain),
+    load: (startFen: string) =>
+      update(room, { game: { startFen, moves: '', line: 0, ply: 0 }, notes: null }),
     layer: (layer: Layer, on: boolean) => update(room, { [`layers/${layer}`]: on }),
+    write: (fen: string, text: string) =>
+      set(child(room, `notes/${noteKey(fen)}/text`), text || null),
     draw: (fen: string, shapes: Drawing[]) =>
-      update(room, { drawings: JSON.stringify({ fen, shapes }) }),
+      set(
+        child(room, `notes/${noteKey(fen)}/drawings`),
+        shapes.length ? JSON.stringify(shapes) : null,
+      ),
   };
 }

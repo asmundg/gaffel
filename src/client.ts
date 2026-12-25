@@ -9,7 +9,9 @@ import { opposite, parseSquare, parseUci, squareRank } from 'chessops/util';
 import { createRoom, joinRoom, type RoomLink } from './backend.ts';
 import { Engine } from './engine.ts';
 import {
+  branches,
   fenOf,
+  noteKey,
   parsePosition,
   LAYERS,
   positionAt,
@@ -67,25 +69,31 @@ const ground = Chessground($('board'), {
   },
   drawable: {
     onChange: (shapes) => {
-      if (state)
-        write(
-          link.draw(
-            fenOf(positionAt(state)),
-            shapes.map((s) => ({ orig: s.orig, dest: s.dest, brush: s.brush ?? 'green' })),
-          ),
-        );
+      if (!state) return;
+      // The board wipes its drawings on a plain click. Saved ones have to survive that.
+      if (!shapes.length && !ground.state.drawable.current)
+        return ground.setShapes(currentNote().drawings as DrawShape[]);
+      write(
+        link.draw(
+          fenOf(positionAt(state)),
+          shapes.map((s) => ({ orig: s.orig, dest: s.dest, brush: s.brush ?? 'green' })),
+        ),
+      );
     },
   },
 });
 
+const currentNote = () =>
+  state!.notes[noteKey(fenOf(positionAt(state!)))] ?? { text: '', drawings: [] };
+
 async function onMove(orig: Key, dest: Key) {
   if (!state) return;
-  const { ply } = state;
   const pos = positionAt(state);
+  const fen = fenOf(pos);
   const pawn = pos.board.pawn.has(parseSquare(orig)!);
   const lastRank = [0, 7].includes(squareRank(parseSquare(dest)!));
   const promotion = pawn && lastRank ? await askPromotion() : '';
-  write(link.move(orig + dest + promotion, ply).then((played) => played || render()));
+  write(link.move(orig + dest + promotion, fen).then((played) => played || render()));
 }
 
 function askPromotion(): Promise<string> {
@@ -164,27 +172,53 @@ function renderMaterial(pos: Chess) {
   $('material').textContent = `White ${white}, Black ${black} (${lead})`;
 }
 
+/** One line's moves after `from`, with the side lines that leave it nested behind the moves they replace. */
+function lineItems(line: number, from: number, left: ReturnType<typeof branches>): HTMLElement[] {
+  const moves = state!.lines[line];
+  const pos = positionAt({ startFen: state!.startFen, moves, ply: from });
+  const items: HTMLElement[] = [];
+  for (let ply = from + 1; ply <= moves.length; ply++) {
+    const move = parseUci(moves[ply - 1])!;
+    const first = items.length === 0 || items.at(-1)!.className === 'side-line';
+    const number =
+      pos.turn === 'white' ? `${pos.fullmoves}. ` : first ? `${pos.fullmoves}... ` : '';
+    const san = makeSan(pos, move);
+    pos.play(move);
+    items.push(moveItem(number + san, line, ply, fenOf(pos)));
+    left.forEach((branch, side) => {
+      if (side === 0 || branch.parent !== line || branch.ply !== ply - 1) return;
+      const nested = document.createElement('ul');
+      nested.append(...lineItems(side, branch.ply, left));
+      const li = document.createElement('li');
+      li.className = 'side-line';
+      li.append(nested);
+      items.push(li);
+    });
+  }
+  return items;
+}
+
+function moveItem(text: string, line: number, ply: number, fen: string): HTMLElement {
+  const button = document.createElement('button');
+  button.textContent = text;
+  const noted = state!.notes[noteKey(fen)];
+  if (noted?.text || noted?.drawings.length) {
+    button.classList.add('noted');
+    button.title = 'Has a note';
+  }
+  if (line === state!.line && ply === state!.ply) button.classList.add('current');
+  button.onclick = () => write(link.goto(line, ply));
+  const li = document.createElement('li');
+  li.append(button);
+  return li;
+}
+
 function renderMoves() {
-  const pos = positionAt(state!, 0);
-  list(
-    'moves',
-    ['Start', ...state!.moves].map((uci, ply) => {
-      const button = document.createElement('button');
-      button.className = ply === state!.ply ? 'current' : '';
-      button.onclick = () => write(link.goto(ply));
-      if (ply === 0) button.textContent = uci;
-      else {
-        const move = parseUci(uci)!;
-        const number =
-          pos.turn === 'white' ? `${pos.fullmoves}. ` : ply === 1 ? `${pos.fullmoves}... ` : '';
-        button.textContent = number + makeSan(pos, move);
-        pos.play(move);
-      }
-      return button;
-    }),
-  );
+  const start = moveItem('Start', 0, 0, fenOf(positionAt(state!, 0)));
+  $('moves').replaceChildren(start, ...lineItems(0, 0, branches(state!.lines)));
+  $('side-line').hidden = state!.line === 0;
   // Scrolls only the list, where scrollIntoView could move the whole page on a phone.
-  const current = $('moves').children[state!.ply].getBoundingClientRect();
+  const current = $('moves').querySelector('.current')!.getBoundingClientRect();
   const view = $('moves').getBoundingClientRect();
   if (current.bottom > view.bottom) $('moves').scrollTop += current.bottom - view.bottom;
   if (current.top < view.top) $('moves').scrollTop += current.top - view.top;
@@ -212,7 +246,12 @@ function render() {
       renderAnalysis(pos);
     });
   }
-  ground.setShapes(state.drawings as DrawShape[]);
+  const note = currentNote();
+  ground.setShapes(note.drawings as DrawShape[]);
+  // Setting the value moves the cursor, so leave it alone while typing.
+  const field = $<HTMLTextAreaElement>('note');
+  if (field.value !== note.text) field.value = note.text;
+  $('clear-drawings').hidden = !note.drawings.length;
   renderAnalysis(pos);
   renderMaterial(pos);
   renderMoves();
@@ -260,8 +299,7 @@ function openRoom(room: string) {
   link = joinRoom(room, {
     room: (next) => {
       if (!next) return status('This room does not exist');
-      if (state && (state.ply !== next.ply || state.startFen !== next.startFen))
-        inspected = undefined;
+      if (state && fenOf(positionAt(state)) !== fenOf(positionAt(next))) inspected = undefined;
       state = next;
       showStatus();
       render();
@@ -304,11 +342,12 @@ function setUpControls(room: string) {
   const go = (delta: number) => {
     if (!state) return;
     const ply = state.ply + delta;
-    if (ply >= 0 && ply <= state.moves.length) write(link.goto(ply));
+    if (ply >= 0 && ply <= state.moves.length) write(link.goto(state.line, ply));
   };
   $('back').onclick = () => go(-1);
   $('forward').onclick = () => go(1);
   document.addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLTextAreaElement) return;
     if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
     if (e.key === 'ArrowLeft') go(-1);
     if (e.key === 'ArrowRight') go(1);
@@ -316,6 +355,14 @@ function setUpControls(room: string) {
   $('flip').onclick = () => {
     orientation = opposite(orientation);
     render();
+  };
+  $('delete-line').onclick = () => write(link.deleteLine());
+  $('make-main').onclick = () => write(link.makeMain());
+  $('note').oninput = () => {
+    if (state) write(link.write(fenOf(positionAt(state)), $<HTMLTextAreaElement>('note').value));
+  };
+  $('clear-drawings').onclick = () => {
+    if (state) write(link.draw(fenOf(positionAt(state)), []));
   };
   $('draw').onclick = () => {
     drawing = !drawing;
