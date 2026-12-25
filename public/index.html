@@ -31,6 +31,16 @@
           <span id="status" role="status">Connecting…</span>
         </header>
         <section>
+          <h2><label for="note">Note</label></h2>
+          <textarea
+            id="note"
+            rows="2"
+            maxlength="2000"
+            placeholder="Write something about this position"
+          ></textarea>
+          <button id="clear-drawings" hidden>Clear drawings</button>
+        </section>
+        <section>
           <h2>What's going on</h2>
           <ul id="notes"></ul>
           <ol id="lines"></ol>
@@ -46,6 +56,10 @@
         <section>
           <h2>Moves</h2>
           <ul id="moves"></ul>
+          <div id="side-line" class="row" hidden>
+            <button id="delete-line">Delete side line</button>
+            <button id="make-main">Make main line</button>
+          </div>
         </section>
         <section>
           <h2>Room</h2>

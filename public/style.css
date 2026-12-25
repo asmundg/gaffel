@@ -123,6 +123,20 @@ ol {
   padding: 0;
   list-style: none;
 }
+#note {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 40vh;
+  padding: 6px 8px;
+  border: 1px solid #45423e;
+  border-radius: 4px;
+  background: #302e2b;
+  color: inherit;
+  font: inherit;
+  font-size: 16px; /* iPhones zoom in on fields with smaller text. */
+  resize: vertical;
+  field-sizing: content;
+}
 #notes {
   min-height: 4.4em;
 }
@@ -171,7 +185,7 @@ ol {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
-  max-height: 130px;
+  max-height: 190px;
   overflow: auto;
 }
 button {
@@ -186,6 +200,22 @@ button {
 #moves button {
   padding: 2px 6px;
   background: none;
+}
+#moves button.noted::after {
+  content: ' ●';
+  color: #f0b429;
+  font-size: 10px;
+}
+#moves .side-line {
+  flex-basis: 100%;
+  margin-left: 8px;
+  border-left: 2px solid #45423e;
+  color: #c9c5bf;
+}
+#moves .side-line ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
 }
 #moves button.current {
   background: #739552;

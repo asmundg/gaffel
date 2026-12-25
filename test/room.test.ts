@@ -1,22 +1,91 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { completeLines, isThreat, parseInfo, passed } from '../src/engine.ts';
-import { newRoom, parsePosition, play, readRoom, type Game, type Score } from '../src/room.ts';
+import {
+  branches,
+  deleteLine,
+  fenOf,
+  goto,
+  makeMain,
+  newRoom,
+  noteKey,
+  parsePosition,
+  play,
+  positionAt,
+  readGame,
+  readRoom,
+  type Game,
+  type Score,
+} from '../src/room.ts';
 
 const { game } = newRoom();
 const START = game.startFen;
-const after = (...moves: string[]) => moves.reduce<Game>((g, uci, ply) => play(g, uci, ply)!, game);
+const fenIn = (g: Game) => fenOf(positionAt(readGame(g)));
+const add = (g: Game, ...moves: string[]) =>
+  moves.reduce<Game>((at, uci) => play(at, uci, fenIn(at))!, g);
+const after = (...moves: string[]) => add(game, ...moves);
 
 test('only legal moves from the current position are played', () => {
-  assert.deepEqual(play(game, 'e2e4', 0), { startFen: START, moves: 'e2e4', ply: 1 });
-  assert.equal(play(game, 'e2e5', 0), undefined);
-  assert.equal(play(game, 'e2e4', 1), undefined);
-  assert.equal(play(game, 'nonsense', 0), undefined);
+  assert.deepEqual(play(game, 'e2e4', START), { startFen: START, moves: 'e2e4', line: 0, ply: 1 });
+  assert.equal(play(game, 'e2e5', START), undefined);
+  assert.equal(play(game, 'e2e4', fenIn(after('d2d4'))), undefined);
+  assert.equal(play(game, 'nonsense', START), undefined);
 });
 
-test('moving from an earlier position replaces what followed', () => {
-  const back = { ...after('e2e4', 'e7e5', 'g1f3'), ply: 1 };
-  assert.equal(play(back, 'c7c5', 1)!.moves, 'e2e4 c7c5');
+test('a different move starts a side line and keeps the game', () => {
+  const main = after('e2e4', 'e7e5', 'g1f3');
+  const side = add(goto(main, 0, 1), 'c7c5', 'g1f3');
+  assert.deepEqual(side, {
+    startFen: START,
+    moves: 'e2e4 e7e5 g1f3,e2e4 c7c5 g1f3',
+    line: 1,
+    ply: 3,
+  });
+});
+
+test('a move that is already in a line is followed, not added again', () => {
+  const main = after('e2e4', 'e7e5', 'g1f3');
+  const both = add(goto(main, 0, 1), 'c7c5');
+  const again = add(goto(main, 0, 0), 'e2e4');
+  assert.deepEqual([again.moves, again.line, again.ply], [main.moves, 0, 1]);
+  const side = add(goto(both, 0, 1), 'c7c5');
+  assert.deepEqual([side.moves, side.line, side.ply], [both.moves, 1, 2]);
+  const back = add(goto(both, 1, 1), 'e7e5');
+  assert.deepEqual([back.moves, back.line, back.ply], [both.moves, 0, 2]);
+});
+
+test('stepping back out of a side line returns to the line it left', () => {
+  const both = add(goto(after('e2e4', 'e7e5'), 0, 1), 'c7c5');
+  assert.deepEqual([goto(both, 1, 2).line, goto(both, 1, 1).line], [1, 0]);
+});
+
+test('side lines hang on the line they share most moves with', () => {
+  const lines = ['a b c d', 'a b x y', 'a b x z', 'q'].map((l) => l.split(' '));
+  assert.deepEqual(branches(lines), [
+    { parent: 0, ply: 0 },
+    { parent: 0, ply: 2 },
+    { parent: 1, ply: 3 },
+    { parent: 0, ply: 0 },
+  ]);
+});
+
+test('a side line can be deleted or made the main line', () => {
+  const both = add(goto(after('e2e4', 'e7e5'), 0, 1), 'c7c5', 'g1f3');
+  assert.deepEqual(deleteLine(both), { startFen: START, moves: 'e2e4 e7e5', line: 0, ply: 1 });
+  assert.deepEqual(makeMain(both), {
+    startFen: START,
+    moves: 'e2e4 c7c5 g1f3,e2e4 e7e5',
+    line: 0,
+    ply: 3,
+  });
+  assert.equal(deleteLine(after('e2e4')), undefined);
+});
+
+test('rooms from before side lines still open', () => {
+  const state = readRoom({ ...newRoom(), game: { startFen: START, moves: 'e2e4 e7e5', ply: 1 } });
+  assert.deepEqual([state.lines, state.line, state.ply], [[['e2e4', 'e7e5']], 0, 1]);
+  const lost = readGame({ startFen: START, moves: 'e2e4', line: 7, ply: 1 });
+  assert.deepEqual([lost.line, lost.ply], [0, 1]);
 });
 
 test('a game with illegal moves is read up to the first one', () => {
@@ -27,15 +96,18 @@ test('a game with illegal moves is read up to the first one', () => {
   assert.deepEqual([state.moves, state.ply], [['e2e4'], 1]);
 });
 
-test('drawings show only on the position they belong to', () => {
-  const drawings = JSON.stringify({
-    fen: START,
-    shapes: [{ orig: 'e4', brush: 'green' }, { orig: 'z9' }],
+test('notes belong to a position, whichever line reaches it', () => {
+  const drawings = JSON.stringify([{ orig: 'e4', brush: 'green' }, { orig: 'z9' }]);
+  const notes = { [noteKey(START)]: { text: 'Hello', drawings } };
+  const room = { ...newRoom(), notes };
+  const { notes: read } = readRoom(room);
+  assert.deepEqual(read, {
+    [noteKey(START)]: { text: 'Hello', drawings: [{ orig: 'e4', brush: 'green' }] },
   });
-  const room = { ...newRoom(), drawings };
-  assert.equal(readRoom(room).drawings.length, 1);
-  assert.deepEqual(readRoom({ ...room, game: after('e2e4') }).drawings, []);
-  assert.deepEqual(readRoom({ ...room, drawings: '{oops' }).drawings, []);
+  assert.deepEqual(readRoom({ ...room, notes: { x: { drawings: '{oops' } } }).notes, {
+    x: { text: '', drawings: [] },
+  });
+  assert.deepEqual(readRoom(newRoom()).notes, {});
 });
 
 test('engine output is read from the side of White', () => {

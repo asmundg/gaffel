@@ -7,7 +7,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import { get, ref, remove, set, update, type Database } from 'firebase/database';
-import { newRoom, play } from '../src/room.ts';
+import { newRoom, noteKey, play } from '../src/room.ts';
 
 const ROOM = 'rooms/abcdefghijklmnopqrstuv';
 const PEOPLE = 'people/abcdefghijklmnopqrstuv';
@@ -40,16 +40,30 @@ test('room IDs have to be long enough to be secret', async () => {
 });
 
 test('anyone with the ID can move, draw and choose what is shown', async () => {
-  await assertSucceeds(set(ref(db, `${ROOM}/game`), play(game, 'e2e4', 0)!));
-  await assertSucceeds(update(ref(db, ROOM), { drawings: '{}', 'layers/best': false }));
+  await assertSucceeds(set(ref(db, `${ROOM}/game`), play(game, 'e2e4', game.startFen)!));
+  await assertSucceeds(update(ref(db, ROOM), { 'layers/best': false }));
+  await assertSucceeds(update(ref(db, `${ROOM}/game`), { line: 0, ply: 0 }));
+  await assertSucceeds(set(ref(db, `${ROOM}/game/moves`), 'e2e4 e7e5,d2d4'));
 });
 
-test('rooms hold nothing but a game, layers and drawings', async () => {
+test('anyone with the ID can write and remove notes', async () => {
+  const note = `${ROOM}/notes/${noteKey(game.startFen)}`;
+  await assertSucceeds(set(ref(db, `${note}/text`), 'Look at f7'));
+  await assertSucceeds(set(ref(db, `${note}/drawings`), '[]'));
+  await assertSucceeds(remove(ref(db, `${note}/text`)));
+  await assertSucceeds(remove(ref(db, note)));
+  await assertFails(set(ref(db, `${note}/text`), 'x'.repeat(2001)));
+  await assertFails(set(ref(db, `${note}/drawings`), 'x'.repeat(8001)));
+  await assertFails(set(ref(db, `${note}/other`), 'x'));
+  await assertFails(set(ref(db, `${ROOM}/notes/junk/text`), 'x'));
+});
+
+test('rooms hold nothing but a game, layers and notes', async () => {
   await assertFails(update(ref(db, ROOM), { other: 'x' }));
   await assertFails(update(ref(db, ROOM), { 'layers/other': true }));
-  await assertFails(update(ref(db, ROOM), { drawings: 'x'.repeat(8001) }));
   await assertFails(set(ref(db, `${ROOM}/game`), { ...game, moves: '<script>' }));
   await assertFails(set(ref(db, `${ROOM}/game`), { ...game, ply: -1 }));
+  await assertFails(set(ref(db, `${ROOM}/game`), { ...game, line: -1 }));
   await assertFails(set(ref(db, 'elsewhere'), 'x'));
   await assertFails(remove(ref(db, ROOM)));
   await assertFails(remove(ref(db, `${ROOM}/game`)));
