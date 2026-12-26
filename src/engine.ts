@@ -43,10 +43,20 @@ export function completeLines(count: number) {
 }
 
 /** Clamped centipawns, so mates and won positions compare sensibly. */
-const clamp = (s: Score) =>
+export const clamp = (s: Score) =>
   'cp' in s ? Math.max(-1000, Math.min(1000, s.cp)) : s.mate > 0 ? 1500 : -1500;
 
-function materialLead(pos: Chess, color: Color): number {
+/** White's winning chances in percent, on the curve Lichess uses. */
+export const whiteShare = (s: Score) =>
+  'mate' in s ? (s.mate > 0 ? 100 : 0) : 100 / (1 + Math.exp(-0.00368208 * s.cp));
+
+/** A move is worth a comment when it costs this much of the mover's winning chances, in percent. */
+const SWING = 15;
+
+export const isSwing = (before: Score, after: Score, mover: Color) =>
+  (whiteShare(before) - whiteShare(after)) * (mover === 'white' ? 1 : -1) >= SWING;
+
+export function materialLead(pos: Chess, color: Color): number {
   let lead = 0;
   for (const [, piece] of pos.board)
     lead += piece.color === color ? VALUE[piece.role] : -VALUE[piece.role];
@@ -70,10 +80,23 @@ export function isThreat(now: Score, flippedFen: string, reply: Line): boolean {
   return materialLead(pos, mover) > lead;
 }
 
+const countMoves = (pos: Chess) =>
+  [...pos.allDests().values()].reduce((n, dests) => n + dests.size(), 0);
+
+/** Shares searches between `size` engines, for looking at many positions at once. */
+export function enginePool(size: number, onFail: (message: string) => void) {
+  const engines = Array.from({ length: size }, () => new Engine(onFail));
+  let next = 0;
+  return {
+    search: (pos: Chess, count: number, ms: number) => engines[next++ % size].lines(pos, count, ms),
+    stop: () => engines.forEach((engine) => engine.stop()),
+  };
+}
+
 export class Engine {
   #worker = new Worker('/engine/stockfish-19-lite-single.js');
   #generation = 0;
-  #idle: Promise<void> = Promise.resolve();
+  #idle: Promise<unknown> = Promise.resolve();
   #onLine: (text: string) => void = () => {};
 
   constructor(onFail: (message: string) => void) {
@@ -94,9 +117,8 @@ export class Engine {
     const fen = fenOf(pos);
     const white = pos.turn === 'white';
     const result: Analysis = { fen, lines: [] };
-    const moves = [...pos.allDests().values()].reduce((n, dests) => n + dests.size(), 0);
     const main = (ms: number) =>
-      this.#search(fen, Math.min(LINES, moves), ms, white, (lines) => {
+      this.#search(fen, Math.min(LINES, countMoves(pos)), ms, white, (lines) => {
         if (!current()) return;
         result.lines = lines;
         report(result);
@@ -115,6 +137,28 @@ export class Engine {
       if (current()) await main(4000);
     };
     this.#idle = run();
+  }
+
+  /** The best `count` lines of `pos`. Searches wait for each other. */
+  lines(pos: Chess, count: number, ms: number): Promise<Line[]> {
+    const run = this.#idle.then(async () => {
+      let found: Line[] = [];
+      if (!pos.isEnd())
+        await this.#search(
+          fenOf(pos),
+          Math.min(count, countMoves(pos)),
+          ms,
+          pos.turn === 'white',
+          (lines) => (found = lines),
+        );
+      return found;
+    });
+    this.#idle = run;
+    return run;
+  }
+
+  stop() {
+    this.#worker.terminate();
   }
 
   #search(

@@ -36,6 +36,21 @@ Every position has its own note and drawings. A dot in the move list marks the m
 Playing a different move starts a side line, and the game stays as it was. You can delete a side line or
 make it the main line.
 
+Paste a PGN to load a game. Only the main line of the first game is read. Loading a game or a FEN clears
+the room's notes.
+
+Claude can annotate the whole game, and answer questions about any position. To ask what would have
+happened, play the other move on the board and press Ask, or type a question. This needs your own API key
+from the [Claude Console](https://platform.claude.com/), which pays for it. Give the key a spending limit.
+Everyone in the room can read the notes and answers without a key.
+
+Claude draws turquoise arrows that go with its latest comment or answer on a position. Untick "Claude's
+arrows" to hide them.
+
+Turn on "Comment on big swings as we play" and Claude explains each new move that costs the player at
+least 15 percentage points of winning chances. One person with a key turns it on, and it then covers moves
+by everyone in the room. Every comment is paid for by that key.
+
 ## How it works
 
 - Firebase Hosting serves the files and Realtime Database holds the rooms. There is no server code.
@@ -48,6 +63,10 @@ make it the main line.
   skewers, and Stockfish's best move if the side to move passed.
 - A game is stored as text: the main line, then each side line in full, separated by commas.
 - Notes are stored by position, so they show in every line that reaches it.
+- Stockfish calculates and Claude explains. `src/facts.ts` turns Stockfish's lines into words, and
+  `src/claude.ts` sends them to Claude Opus 5.6. Claude can ask Stockfish to check more lines before it
+  answers.
+- A Claude API key stays in the browser's local storage and is sent only to Anthropic, never to the room.
 - `database.rules.json` limits what a room can hold, and stops rooms from being listed or deleted.
 - The rules can't judge chess, so each browser ignores everything after an illegal move.
 

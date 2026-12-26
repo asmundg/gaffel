@@ -41,6 +41,51 @@
           <button id="clear-drawings" hidden>Clear drawings</button>
         </section>
         <section>
+          <h2>Claude</h2>
+          <details id="story" hidden>
+            <summary>Story of the game</summary>
+            <p id="story-text"></p>
+          </details>
+          <p id="comment"></p>
+          <p id="answers"></p>
+          <form id="ask" class="row">
+            <input
+              type="text"
+              id="question"
+              maxlength="500"
+              placeholder="What about this move?"
+              aria-label="Question"
+            />
+            <button>Ask</button>
+          </form>
+          <div id="claude-actions" class="row">
+            <button id="annotate">Annotate the game</button>
+            <button id="forget-key">Forget my key</button>
+          </div>
+          <label id="live-label">
+            <input type="checkbox" id="live" />
+            Comment on big swings as we play
+          </label>
+          <form id="key-form" class="row">
+            <input
+              type="password"
+              id="key"
+              placeholder="Claude API key"
+              aria-label="Claude API key"
+              autocomplete="off"
+              required
+            />
+            <button>Save</button>
+          </form>
+          <p class="hint" id="key-hint">
+            Annotating and asking need your own key from the
+            <a href="https://platform.claude.com/">Claude Console</a>, which pays for them. It stays
+            in this browser. Give it a spending limit.
+          </p>
+          <p class="hint" id="claude-status" role="status"></p>
+          <p class="hint" id="live-status" role="status"></p>
+        </section>
+        <section>
           <h2>What's going on</h2>
           <ul id="notes"></ul>
           <ol id="lines"></ol>
@@ -68,7 +113,13 @@
             <button id="copy">Copy link</button>
           </div>
           <form id="load" class="row">
-            <input type="text" id="fen" placeholder="Paste a FEN" aria-label="FEN" required />
+            <textarea
+              id="game"
+              rows="1"
+              placeholder="Paste a PGN or a FEN"
+              aria-label="PGN or FEN"
+              required
+            ></textarea>
             <button>Load</button>
           </form>
         </section>

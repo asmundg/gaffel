@@ -123,6 +123,22 @@ ol {
   padding: 0;
   list-style: none;
 }
+#comment,
+#answers,
+#story-text {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+}
+#comment:empty,
+#answers:empty,
+#claude-status:empty,
+#live-status:empty {
+  display: none;
+}
+#answers {
+  padding-left: 8px;
+  border-left: 2px solid #45423e;
+}
 #note {
   box-sizing: border-box;
   width: 100%;
@@ -174,6 +190,9 @@ ol {
 .swatch.threats,
 .swatch.hanging {
   background: #d63031;
+}
+.swatch.claude {
+  background: #00a3a3;
 }
 .swatch.tactics {
   background: linear-gradient(90deg, #f08c00 33%, #8e44ad 33% 66%, #d6338a 66%);
@@ -236,7 +255,9 @@ button[aria-pressed='true'] {
 #controls button {
   flex: 1;
 }
-.row input {
+.row input,
+.row textarea {
+  font-family: inherit;
   font-size: 16px; /* iPhones zoom in on fields with smaller text. */
   flex: 1;
   min-width: 0;
