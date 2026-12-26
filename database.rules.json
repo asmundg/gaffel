@@ -68,6 +68,22 @@
         }
       }
     },
+    "pointers": {
+      "$room": {
+        ".read": true,
+        ".write": "!newData.exists() || root.child('rooms').child($room).exists()",
+        ".validate": "newData.hasChildren(['fen', 'square'])",
+        "fen": {
+          ".validate": "newData.isString() && newData.val().length <= 120"
+        },
+        "square": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-h][1-8]$/)"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
     "people": {
       "$room": {
         ".read": true,

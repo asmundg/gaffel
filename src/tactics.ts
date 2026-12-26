@@ -212,3 +212,14 @@ export function describe(board: Board, t: Tactic): string {
   }[t.kind]();
   return text[0].toUpperCase() + text.slice(1);
 }
+
+/** Where the piece on `from` could go if it were its side's turn. Nothing when it already is. */
+export function movesOutOfTurn(pos: Position, from: Square): SquareSet {
+  const color = pos.board.getColor(from);
+  if (!color || color === pos.turn) return SquareSet.empty();
+  const free = pos.clone();
+  free.turn = color;
+  free.epSquare = undefined;
+  // A side that is in check would otherwise seem to have its king taken.
+  return free.dests(from).diff(pos.board.pieces(pos.turn, 'king'));
+}

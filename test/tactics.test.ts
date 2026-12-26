@@ -13,6 +13,7 @@ import {
   findTactics,
   hangingNow,
   hangingPieces,
+  movesOutOfTurn,
   threats,
   tacticsCreatedBy,
   threatenedTactics,
@@ -140,4 +141,16 @@ test("Claude's arrows are drawn, except ones that lead nowhere", () => {
   assert.equal(drawn('e2e4 g1f3'), 2);
   assert.equal(drawn('e2e2 e2e4 nonsense'), 1);
   assert.equal(drawn('e2e4', false), 0);
+});
+
+test('a piece whose turn it is not shows where it could go', () => {
+  const from = (fen: string, square: string) =>
+    [...movesOutOfTurn(position(fen), parseSquare(square)!)].map(makeSquare).sort().join(' ');
+  const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  assert.equal(from(start, 'g8'), 'f6 h6');
+  assert.equal(from(start, 'g1'), '', 'the board shows these itself');
+  assert.equal(from(start, 'e4'), '');
+  assert.equal(from('4k3/4r3/8/8/8/8/4B3/4K3 b - - 0 1', 'e2'), '', 'pinned');
+  // White is in check from the rook, which can't go on to take the king.
+  assert.equal(from('4k3/8/8/8/8/8/3PrP2/4K3 w - - 0 1', 'e2'), 'd2 e3 e4 e5 e6 e7 f2');
 });

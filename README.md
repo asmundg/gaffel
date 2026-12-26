@@ -51,6 +51,9 @@ Turn on "Comment on big swings as we play" and Claude explains each new move tha
 least 15 percentage points of winning chances. One person with a key turns it on, and it then covers moves
 by everyone in the room. Every comment is paid for by that key.
 
+Click a piece to see where it can go, also when it isn't its turn. It can only be moved in turn. With
+"Attackers/defenders" on, everyone sees who attacks and guards the square you clicked.
+
 ## How it works
 
 - Firebase Hosting serves the files and Realtime Database holds the rooms. There is no server code.

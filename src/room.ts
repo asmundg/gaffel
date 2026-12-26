@@ -38,6 +38,9 @@ type Claude = { comment?: string; answers?: string; arrows?: string };
 /** A comment or answer, and the arrows that show it. */
 export type Written = { text: string; arrows: string };
 
+/** The square someone clicked, and the position they clicked it in. */
+export type Pointer = { fen: string; square: string };
+
 /** The story of the annotated game, and the engine's facts about it that questions build on. */
 export type Review = { facts: string; story: string };
 

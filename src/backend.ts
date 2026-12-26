@@ -21,6 +21,7 @@ import {
   type Drawing,
   type Game,
   type Layer,
+  type Pointer,
   type Review,
   type Written,
   type RoomState,
@@ -50,14 +51,18 @@ export function joinRoom(
   id: string,
   on: {
     room: (state: RoomState | undefined) => void;
+    pointer: (pointer: Pointer | null) => void;
     people: (count: number) => void;
     connected: (now: boolean) => void;
   },
 ) {
   const room = ref(db, `rooms/${id}`);
   const game = ref(db, `rooms/${id}/game`);
+  // Kept outside the room, because a change there redraws the board and would interrupt a drag.
+  const pointer = ref(db, `pointers/${id}`);
   const people = ref(db, `people/${id}`);
   onValue(room, (snapshot) => on.room(snapshot.exists() ? readRoom(snapshot.val()) : undefined));
+  onValue(pointer, (snapshot) => on.pointer(snapshot.val()));
   onValue(people, (snapshot) => on.people(snapshot.size));
   onValue(ref(db, '.info/connected'), async (snapshot) => {
     on.connected(snapshot.val());
@@ -79,6 +84,7 @@ export function joinRoom(
   return {
     move: (uci: string, fen: string) => change((current) => play(current, uci, fen)),
     goto: (line: number, ply: number) => change((current) => goto(current, line, ply)),
+    point: (at: Pointer | null) => set(pointer, at),
     deleteLine: () => change(deleteLine),
     makeMain: () => change(makeMain),
     load: (next: Game) => update(room, { game: next, notes: null, review: null }),

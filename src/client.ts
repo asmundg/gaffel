@@ -6,7 +6,7 @@ import type { Chess } from 'chessops/chess';
 import { chessgroundDests, chessgroundMove } from 'chessops/compat';
 import { makeSan, makeSanVariation } from 'chessops/san';
 import type { Color, Move, NormalMove, Square } from 'chessops/types';
-import { opposite, parseSquare, parseUci, squareRank } from 'chessops/util';
+import { makeSquare, opposite, parseSquare, parseUci, squareRank } from 'chessops/util';
 import { createRoom, joinRoom, type RoomLink } from './backend.ts';
 import { annotate, ask } from './claude.ts';
 import { Engine, enginePool, isSwing, whiteShare } from './engine.ts';
@@ -24,11 +24,20 @@ import {
   type Analysis,
   type Layer,
   type Note,
+  type Pointer,
   type RoomState,
   type Score,
 } from './room.ts';
 import { buildShapes } from './shapes.ts';
-import { describe, findTactics, hangingNow, tacticsCreatedBy, threats, VALUE } from './tactics.ts';
+import {
+  describe,
+  findTactics,
+  hangingNow,
+  movesOutOfTurn,
+  tacticsCreatedBy,
+  threats,
+  VALUE,
+} from './tactics.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const LAYER_NAMES: Record<Layer, string> = {
@@ -43,7 +52,9 @@ const LAYER_NAMES: Record<Layer, string> = {
 
 let state: RoomState | undefined;
 let analysis: Analysis | undefined;
-let inspected: Square | undefined;
+let pointer: Pointer | null = null;
+/** The last square clicked in this browser. */
+let clicked: Pointer | undefined;
 let orientation: Color = 'white';
 let engine: Engine | undefined;
 let drawing = false;
@@ -71,8 +82,14 @@ const ground = Chessground($('board'), {
   movable: { free: false, events: { after: onMove } },
   events: {
     select: (key) => {
-      inspected = parseSquare(key);
-      if (state) drawShapes(positionAt(state));
+      if (!state) return;
+      const pos = positionAt(state);
+      const fen = fenOf(pos);
+      const again = clicked?.fen === fen && clicked.square === key;
+      clicked = again ? undefined : { fen, square: key };
+      showMovesOutOfTurn(pos);
+      if (!state.layers.counts) return;
+      write(link.point(pointedAt(fen) === parseSquare(key) ? null : { fen, square: key }));
     },
   },
   drawable: {
@@ -116,9 +133,30 @@ function askPromotion(): Promise<string> {
 const scoreText = (s: Score) =>
   'mate' in s ? `M${Math.abs(s.mate)}` : `${s.cp > 0 ? '+' : ''}${(s.cp / 100).toFixed(1)}`;
 
+/** Marks where a clicked piece could go if it were its turn, like the board does for the others. */
+function showMovesOutOfTurn(pos: Chess) {
+  const from = clicked?.fen === fenOf(pos) ? parseSquare(clicked.square) : undefined;
+  const squares = from === undefined ? [] : [...movesOutOfTurn(pos, from)];
+  const custom = new Map(
+    squares.map((sq) => [makeSquare(sq), pos.board.has(sq) ? 'oc move-dest' : 'move-dest']),
+  );
+  ground.set({ highlight: { custom } });
+}
+
+/** The square someone clicked in this position, to show who attacks and guards it. */
+const pointedAt = (fen: string): Square | undefined =>
+  pointer?.fen === fen ? parseSquare(pointer.square) : undefined;
+
 function drawShapes(pos: Chess) {
   ground.setAutoShapes(
-    buildShapes(pos, analysis, state!.layers, inspected, orientation, currentNote().arrows),
+    buildShapes(
+      pos,
+      analysis,
+      state!.layers,
+      pointedAt(fenOf(pos)),
+      orientation,
+      currentNote().arrows,
+    ),
   );
 }
 
@@ -254,6 +292,7 @@ function render() {
       renderAnalysis(pos);
     });
   }
+  showMovesOutOfTurn(pos);
   const note = currentNote();
   ground.setShapes(note.drawings as DrawShape[]);
   // Setting the value moves the cursor, so leave it alone while typing.
@@ -471,12 +510,15 @@ function openRoom(room: string) {
   link = joinRoom(room, {
     room: (next) => {
       if (!next) return status('This room does not exist');
-      if (state && fenOf(positionAt(state)) !== fenOf(positionAt(next))) inspected = undefined;
       const played = state && isNewMove(state, next);
       state = next;
       showStatus();
       render();
       if (played) watchMove(next);
+    },
+    pointer: (next) => {
+      pointer = next;
+      if (state) drawShapes(positionAt(state));
     },
     people: (count) => {
       people = count;
