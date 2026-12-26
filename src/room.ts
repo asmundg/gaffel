@@ -1,9 +1,19 @@
-import { Chess } from 'chessops/chess';
+import { castlingSide, Chess } from 'chessops/chess';
 import { INITIAL_FEN, makeFen, parseFen } from 'chessops/fen';
-import { isNormal } from 'chessops/types';
-import { makeUci, parseSquare, parseUci } from 'chessops/util';
+import { parsePgn, startingPosition } from 'chessops/pgn';
+import { parseSan } from 'chessops/san';
+import { isNormal, type NormalMove } from 'chessops/types';
+import { kingCastlesTo, makeUci, parseSquare, parseUci } from 'chessops/util';
 
-export const LAYERS = ['best', 'threats', 'tactics', 'hanging', 'counts', 'values'] as const;
+export const LAYERS = [
+  'best',
+  'threats',
+  'tactics',
+  'hanging',
+  'counts',
+  'values',
+  'claude',
+] as const;
 export type Layer = (typeof LAYERS)[number];
 
 /** Centipawns or moves to mate, from White's point of view. */
@@ -19,14 +29,27 @@ export type Drawing = { orig: string; dest?: string; brush: string };
  */
 export type Game = { startFen: string; moves: string; line?: number; ply: number };
 
+/**
+ * What Claude wrote about a position: a comment on the move there, and answers to questions. The
+ * arrows, such as `d8h4 h4e1`, go with whichever it wrote last.
+ */
+type Claude = { comment?: string; answers?: string; arrows?: string };
+
+/** A comment or answer, and the arrows that show it. */
+export type Written = { text: string; arrows: string };
+
+/** The story of the annotated game, and the engine's facts about it that questions build on. */
+export type Review = { facts: string; story: string };
+
 /** Notes are stored by position, under `noteKey`. Drawings are a JSON array. */
 export type StoredRoom = {
   game: Game;
   layers: Record<Layer, boolean>;
-  notes?: Record<string, { text?: string; drawings?: string }>;
+  notes?: Record<string, { text?: string; drawings?: string } & Claude>;
+  review?: Review;
 };
 
-export type Note = { text: string; drawings: Drawing[] };
+export type Note = { text: string; drawings: Drawing[] } & Claude;
 
 /** `moves` is the line on the board. */
 export type GameState = {
@@ -40,6 +63,7 @@ export type GameState = {
 export type RoomState = GameState & {
   layers: Record<Layer, boolean>;
   notes: Record<string, Note>;
+  review?: Review;
 };
 
 export const newRoom = (): StoredRoom => ({
@@ -51,6 +75,7 @@ export const newRoom = (): StoredRoom => ({
     hanging: true,
     counts: false,
     values: false,
+    claude: true,
   },
 });
 
@@ -107,11 +132,20 @@ export function readGame({ startFen, moves, line = 0, ply }: Game): GameState {
 }
 
 export function readRoom(stored: StoredRoom): RoomState {
-  const notes = Object.entries(stored.notes ?? {}).map(([key, { text = '', drawings }]) => {
-    const shapes = parseJson(drawings);
-    return [key, { text, drawings: Array.isArray(shapes) ? shapes.filter(isDrawing) : [] }];
-  });
-  return { ...readGame(stored.game), layers: stored.layers, notes: Object.fromEntries(notes) };
+  const notes = Object.entries(stored.notes ?? {}).map(
+    ([key, { text = '', drawings, ...claude }]) => {
+      const shapes = parseJson(drawings);
+      const valid = Array.isArray(shapes) ? shapes.filter(isDrawing) : [];
+      return [key, { text, drawings: valid, ...claude }];
+    },
+  );
+  return {
+    ...readGame(stored.game),
+    // Rooms made before Claude drew arrows don't have its layer.
+    layers: { ...stored.layers, claude: stored.layers.claude ?? true },
+    notes: Object.fromEntries(notes),
+    review: stored.review,
+  };
 }
 
 const store = (startFen: string, lines: string[][], line: number, ply: number): Game => ({
@@ -120,6 +154,41 @@ const store = (startFen: string, lines: string[][], line: number, ply: number): 
   line,
   ply,
 });
+
+/** Reads a move in SAN as UCI, with castling as the king's two squares, like Stockfish writes it. */
+export function readSan(pos: Chess, san: string): string | undefined {
+  const move = parseSan(pos, san) as NormalMove | undefined;
+  const side = move && castlingSide(pos, move);
+  return move && makeUci(side ? { from: move.from, to: kingCastlesTo(pos.turn, side) } : move);
+}
+
+/** The main line of the first game in a PGN. Throws when it can't be played. */
+export function readPgn(text: string): Game {
+  const [game] = parsePgn(text);
+  const pos = game && startingPosition(game.headers).unwrap();
+  if (pos && !(pos instanceof Chess)) throw new Error('Gaffel plays only standard chess');
+  const moves: string[] = [];
+  const startFen = pos ? fenOf(pos) : '';
+  for (const { san } of game?.moves.mainline() ?? []) {
+    const uci = readSan(pos, san);
+    if (!uci) throw new Error(`${san} is not legal after ${moves.length} half-moves`);
+    moves.push(uci);
+    pos.play(parseUci(uci)!);
+  }
+  if (!moves.length) throw new Error('That PGN has no moves');
+  return store(startFen, [moves], 0, 0);
+}
+
+type Place = Pick<RoomState, 'startFen' | 'lines' | 'moves' | 'ply'>;
+
+/** Whether the room still has the moves that lead to `place`. */
+export const stillHas = (room: Place, { startFen, moves, ply }: Place) =>
+  room.startFen === startFen &&
+  room.lines.some((line) => moves.slice(0, ply).every((move, i) => line[i] === move));
+
+/** Whether someone just played a move, rather than stepping through the game or loading one. */
+export const isNewMove = (before: Place, after: Place) =>
+  after.startFen === before.startFen && after.ply === before.ply + 1 && !stillHas(before, after);
 
 function sharedMoves(a: string[], b: string[]): number {
   const end = a.findIndex((uci, i) => uci !== b[i]);

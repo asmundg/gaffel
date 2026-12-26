@@ -58,7 +58,28 @@ test('anyone with the ID can write and remove notes', async () => {
   await assertFails(set(ref(db, `${ROOM}/notes/junk/text`), 'x'));
 });
 
-test('rooms hold nothing but a game, layers and notes', async () => {
+test('anyone with the ID can store what Claude wrote', async () => {
+  const note = `${ROOM}/notes/${noteKey(game.startFen)}`;
+  await assertSucceeds(
+    update(ref(db, ROOM), {
+      review: { facts: 'Moves: 1. e4', story: 'White won' },
+      [`notes/${noteKey(game.startFen)}/comment`]: 'Takes the centre',
+    }),
+  );
+  await assertSucceeds(set(ref(db, `${note}/answers`), 'Why?\nSpace.'));
+  await assertSucceeds(set(ref(db, `${note}/arrows`), 'e2e4 d7d5'));
+  await assertSucceeds(update(ref(db, ROOM), { 'layers/claude': false }));
+  await assertFails(set(ref(db, `${note}/arrows`), '<svg>'));
+  await assertFails(set(ref(db, `${note}/arrows`), 'e2e4 '.repeat(50)));
+  await assertSucceeds(update(ref(db, ROOM), { review: null }));
+  await assertFails(set(ref(db, `${ROOM}/review`), { facts: 'x' }));
+  await assertFails(set(ref(db, `${ROOM}/review`), { facts: 'x', story: 'x', key: 'x' }));
+  await assertFails(set(ref(db, `${ROOM}/review`), { facts: 'x'.repeat(200001), story: 'x' }));
+  await assertFails(set(ref(db, `${note}/comment`), 'x'.repeat(4001)));
+  await assertFails(set(ref(db, `${note}/answers`), 'x'.repeat(20001)));
+});
+
+test('rooms hold nothing but a game, layers, notes and a review', async () => {
   await assertFails(update(ref(db, ROOM), { other: 'x' }));
   await assertFails(update(ref(db, ROOM), { 'layers/other': true }));
   await assertFails(set(ref(db, `${ROOM}/game`), { ...game, moves: '<script>' }));

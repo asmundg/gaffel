@@ -122,3 +122,22 @@ test('a check is a threat, and limits what can be taken now', () => {
     ['h2'],
   );
 });
+
+test("Claude's arrows are drawn, except ones that lead nowhere", () => {
+  const { layers, game } = newRoom();
+  const drawn = (arrows: string, claude = true) => {
+    const none = { ...layers, best: false, threats: false, tactics: false, hanging: false };
+    const shapes = buildShapes(
+      position(game.startFen),
+      undefined,
+      { ...none, claude },
+      undefined,
+      'white',
+      arrows,
+    );
+    return shapes[0]?.customSvg!.html.match(/<polygon/g)!.length ?? 0;
+  };
+  assert.equal(drawn('e2e4 g1f3'), 2);
+  assert.equal(drawn('e2e2 e2e4 nonsense'), 1);
+  assert.equal(drawn('e2e4', false), 0);
+});

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { completeLines, isThreat, parseInfo, passed } from '../src/engine.ts';
+import { completeLines, isThreat, parseInfo, passed, isSwing } from '../src/engine.ts';
 import {
   branches,
   deleteLine,
@@ -13,6 +13,8 @@ import {
   play,
   positionAt,
   readGame,
+  readPgn,
+  isNewMove,
   readRoom,
   type Game,
   type Score,
@@ -81,11 +83,45 @@ test('a side line can be deleted or made the main line', () => {
   assert.equal(deleteLine(after('e2e4')), undefined);
 });
 
+test('only a move that was not in the game before is new', () => {
+  const at = (lines: string[], line: number, ply: number) => {
+    const split = lines.map((l) => l.split(' ').filter(Boolean));
+    return { startFen: START, lines: split, line, moves: split[line], ply };
+  };
+  const game = at(['e2e4 e7e5'], 0, 2);
+  assert.ok(isNewMove(game, at(['e2e4 e7e5 g1f3'], 0, 3)));
+  assert.ok(isNewMove(at(['e2e4 e7e5'], 0, 1), at(['e2e4 e7e5', 'e2e4 c7c5'], 1, 2)));
+  assert.ok(!isNewMove(at(['e2e4 e7e5'], 0, 1), game), 'stepping forward');
+  assert.ok(!isNewMove(game, at(['e2e4 e7e5'], 0, 1)), 'stepping back');
+  assert.ok(!isNewMove(at([''], 0, 0), at(['e2e4 e7e5'], 0, 0)), 'loading a game');
+  assert.ok(!isNewMove(game, { ...at(['e2e4 e7e5 g1f3'], 0, 3), startFen: 'other' }));
+});
+
+test('a PGN becomes the main line, with castling written as the board plays it', () => {
+  const pgn = `[Event "x"]\n\n1. e4 {best} e5 2. Nf3 (2. f4 exf4) Nc6 3. Bc4 Bc5 4. O-O 1-0`;
+  const loaded = readPgn(pgn);
+  assert.equal(loaded.moves, 'e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 e1g1');
+  assert.deepEqual([loaded.startFen, loaded.line, loaded.ply], [START, 0, 0]);
+  const fen = '4k3/8/8/8/8/8/4P3/4K3 w - - 0 1';
+  assert.equal(readPgn(`[FEN "${fen}"]\n\n1. e4 *`).startFen, fen);
+});
+
+test('a PGN that cannot be played is refused', () => {
+  assert.throws(() => readPgn('1. e4 e5 2. Ke3'), /Ke3 is not legal/);
+  assert.throws(() => readPgn('hello'), /no moves/);
+  assert.throws(() => readPgn('[Variant "Atomic"]\n\n1. e4 *'), /only standard chess/i);
+});
+
 test('rooms from before side lines still open', () => {
   const state = readRoom({ ...newRoom(), game: { startFen: START, moves: 'e2e4 e7e5', ply: 1 } });
   assert.deepEqual([state.lines, state.line, state.ply], [[['e2e4', 'e7e5']], 0, 1]);
   const lost = readGame({ startFen: START, moves: 'e2e4', line: 7, ply: 1 });
   assert.deepEqual([lost.line, lost.ply], [0, 1]);
+});
+
+test("rooms from before Claude's arrows show them", () => {
+  const { claude: _, ...layers } = newRoom().layers;
+  assert.equal(readRoom({ ...newRoom(), layers: layers as any }).layers.claude, true);
 });
 
 test('a game with illegal moves is read up to the first one', () => {
@@ -108,6 +144,10 @@ test('notes belong to a position, whichever line reaches it', () => {
     x: { text: '', drawings: [] },
   });
   assert.deepEqual(readRoom(newRoom()).notes, {});
+  const claude = { comment: 'Takes the centre', answers: 'Why?\nSpace.', arrows: 'e2e4' };
+  assert.deepEqual(readRoom({ ...room, notes: { x: claude } }).notes, {
+    x: { text: '', drawings: [], ...claude },
+  });
 });
 
 test('engine output is read from the side of White', () => {
@@ -148,4 +188,13 @@ test('engine lines are reported once every line of a depth is in', () => {
   // A new depth that swaps the moves must not list one of them twice.
   assert.equal(add(info(1, 3, 'd2d4')), undefined);
   assert.deepEqual(moves(add(info(2, 3, 'e2e4'))), ['d2d4', 'e2e4']);
+});
+
+test('a swing is a real loss of winning chances for the side that moved', () => {
+  assert.ok(isSwing({ cp: 0 }, { cp: -300 }, 'white'));
+  assert.ok(isSwing({ cp: -400 }, { cp: 0 }, 'black'));
+  assert.ok(isSwing({ cp: 20 }, { mate: -3 }, 'white'));
+  assert.ok(!isSwing({ cp: 0 }, { cp: 300 }, 'white'), 'the engine only now sees a gain');
+  assert.ok(!isSwing({ cp: 30 }, { cp: -30 }, 'white'));
+  assert.ok(!isSwing({ cp: -900 }, { mate: -4 }, 'white'), 'already lost');
 });

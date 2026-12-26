@@ -25,7 +25,7 @@
         },
         "layers": {
           "$layer": {
-            ".validate": "newData.isBoolean() && $layer.matches(/^(best|threats|tactics|hanging|counts|values)$/)"
+            ".validate": "newData.isBoolean() && $layer.matches(/^(best|threats|tactics|hanging|counts|values|claude)$/)"
           }
         },
         "notes": {
@@ -37,9 +37,30 @@
             "drawings": {
               ".validate": "newData.isString() && newData.val().length <= 8000"
             },
+            "comment": {
+              ".validate": "newData.isString() && newData.val().length <= 4000"
+            },
+            "arrows": {
+              ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().matches(/^[a-h1-8 ]*$/)"
+            },
+            "answers": {
+              ".validate": "newData.isString() && newData.val().length <= 20000"
+            },
             "$other": {
               ".validate": false
             }
+          }
+        },
+        "review": {
+          ".validate": "newData.hasChildren(['facts', 'story'])",
+          "facts": {
+            ".validate": "newData.isString() && newData.val().length <= 200000"
+          },
+          "story": {
+            ".validate": "newData.isString() && newData.val().length <= 4000"
+          },
+          "$other": {
+            ".validate": false
           }
         },
         "$other": {

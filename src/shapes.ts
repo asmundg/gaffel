@@ -10,6 +10,7 @@ type Style = { color: string; opacity: number; width: number };
 
 /** Widths are in squares. */
 const STYLES = {
+  claude: { color: '#00a3a3', opacity: 0.95, width: 0.13 },
   best1: { color: '#2b7fd9', opacity: 0.92, width: 0.13 },
   best2: { color: '#2b7fd9', opacity: 0.65, width: 0.1 },
   best3: { color: '#2b7fd9', opacity: 0.45, width: 0.08 },
@@ -62,6 +63,7 @@ export function buildShapes(
   layers: Record<Layer, boolean>,
   inspected: Square | undefined,
   orientation: Color,
+  claude = '',
 ): DrawShape[] {
   const { board } = pos;
   // Later arrows are drawn on top.
@@ -86,6 +88,10 @@ export function buildShapes(
       const ends = t.kind === 'fork' ? t.targets : t.targets.slice(-1);
       for (const to of ends) arrows.push({ from: t.by, to, style: t.kind });
     }
+  if (layers.claude)
+    for (const arrow of claude.split(' ').map((uci) => uciArrow(uci, 'claude')))
+      if (arrow.from !== undefined && arrow.to !== undefined && arrow.from !== arrow.to)
+        arrows.push(arrow);
   if (layers.hanging) for (const sq of hangingNow(pos)) badge(sq, pill(72, 2, 26, '#d63031', '!'));
   for (const [sq, piece] of board) {
     if (layers.values && piece.role !== 'king')

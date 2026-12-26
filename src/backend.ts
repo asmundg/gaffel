@@ -21,6 +21,8 @@ import {
   type Drawing,
   type Game,
   type Layer,
+  type Review,
+  type Written,
   type RoomState,
 } from './room.ts';
 
@@ -79,11 +81,35 @@ export function joinRoom(
     goto: (line: number, ply: number) => change((current) => goto(current, line, ply)),
     deleteLine: () => change(deleteLine),
     makeMain: () => change(makeMain),
-    load: (startFen: string) =>
-      update(room, { game: { startFen, moves: '', line: 0, ply: 0 }, notes: null }),
+    load: (next: Game) => update(room, { game: next, notes: null, review: null }),
     layer: (layer: Layer, on: boolean) => update(room, { [`layers/${layer}`]: on }),
     write: (fen: string, text: string) =>
       set(child(room, `notes/${noteKey(fen)}/text`), text || null),
+    /** Replaces an earlier annotation. `old` holds the keys of the notes that have a comment. */
+    annotate: (review: Review, comments: Record<string, Written>, old: string[]) =>
+      update(room, {
+        review,
+        ...Object.fromEntries(
+          old.flatMap((key) => [
+            [`notes/${key}/comment`, null],
+            [`notes/${key}/arrows`, null],
+          ]),
+        ),
+        ...Object.fromEntries(
+          Object.entries(comments).flatMap(([fen, { text, arrows }]) => [
+            [`notes/${noteKey(fen)}/comment`, text],
+            [`notes/${noteKey(fen)}/arrows`, arrows],
+          ]),
+        ),
+      }),
+    comment: (fen: string, { text, arrows }: Written) =>
+      update(child(room, `notes/${noteKey(fen)}`), { comment: text, arrows }),
+    answer: (fen: string, { text, arrows }: Written) =>
+      runTransaction(child(room, `notes/${noteKey(fen)}`), (note: { answers?: string } | null) => ({
+        ...note,
+        answers: note?.answers ? `${note.answers}\n\n${text}` : text,
+        arrows,
+      })),
     draw: (fen: string, shapes: Drawing[]) =>
       set(
         child(room, `notes/${noteKey(fen)}/drawings`),

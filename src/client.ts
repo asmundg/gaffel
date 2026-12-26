@@ -1,3 +1,4 @@
+import Anthropic from '@anthropic-ai/sdk';
 import { Chessground } from '@lichess-org/chessground';
 import { start as startDrawing, type DrawShape } from '@lichess-org/chessground/draw';
 import type { Key } from '@lichess-org/chessground/types';
@@ -7,16 +8,22 @@ import { makeSan, makeSanVariation } from 'chessops/san';
 import type { Color, Move, NormalMove, Square } from 'chessops/types';
 import { opposite, parseSquare, parseUci, squareRank } from 'chessops/util';
 import { createRoom, joinRoom, type RoomLink } from './backend.ts';
-import { Engine } from './engine.ts';
+import { annotate, ask } from './claude.ts';
+import { Engine, enginePool, isSwing, whiteShare } from './engine.ts';
+import { gameFacts, lineFacts, type Search } from './facts.ts';
 import {
   branches,
   fenOf,
+  isNewMove,
   noteKey,
   parsePosition,
+  readPgn,
   LAYERS,
   positionAt,
+  stillHas,
   type Analysis,
   type Layer,
+  type Note,
   type RoomState,
   type Score,
 } from './room.ts';
@@ -31,6 +38,7 @@ const LAYER_NAMES: Record<Layer, string> = {
   hanging: 'Hanging pieces',
   counts: 'Attackers/defenders',
   values: 'Piece values',
+  claude: "Claude's arrows",
 };
 
 let state: RoomState | undefined;
@@ -83,7 +91,7 @@ const ground = Chessground($('board'), {
   },
 });
 
-const currentNote = () =>
+const currentNote = (): Note =>
   state!.notes[noteKey(fenOf(positionAt(state!)))] ?? { text: '', drawings: [] };
 
 async function onMove(orig: Key, dest: Key) {
@@ -107,11 +115,11 @@ function askPromotion(): Promise<string> {
 
 const scoreText = (s: Score) =>
   'mate' in s ? `M${Math.abs(s.mate)}` : `${s.cp > 0 ? '+' : ''}${(s.cp / 100).toFixed(1)}`;
-const whiteShare = (s: Score) =>
-  'mate' in s ? (s.mate > 0 ? 100 : 0) : 100 / (1 + Math.exp(-0.00368208 * s.cp));
 
 function drawShapes(pos: Chess) {
-  ground.setAutoShapes(buildShapes(pos, analysis, state!.layers, inspected, orientation));
+  ground.setAutoShapes(
+    buildShapes(pos, analysis, state!.layers, inspected, orientation, currentNote().arrows),
+  );
 }
 
 function list(id: string, items: (string | Node)[]) {
@@ -202,7 +210,7 @@ function moveItem(text: string, line: number, ply: number, fen: string): HTMLEle
   const button = document.createElement('button');
   button.textContent = text;
   const noted = state!.notes[noteKey(fen)];
-  if (noted?.text || noted?.drawings.length) {
+  if (noted?.text || noted?.drawings.length || noted?.comment || noted?.answers) {
     button.classList.add('noted');
     button.title = 'Has a note';
   }
@@ -252,6 +260,10 @@ function render() {
   const field = $<HTMLTextAreaElement>('note');
   if (field.value !== note.text) field.value = note.text;
   $('clear-drawings').hidden = !note.drawings.length;
+  $('story').hidden = !state.review;
+  $('story-text').textContent = state.review?.story ?? '';
+  $('comment').textContent = note.comment ?? '';
+  $('answers').textContent = note.answers ?? '';
   renderAnalysis(pos);
   renderMaterial(pos);
   renderMoves();
@@ -293,6 +305,166 @@ function renderAnalysis(pos: Chess) {
     : `${pos.turn === 'white' ? 'White' : 'Black'} to move`;
 }
 
+/** Everyone uses their own key. It is kept in the browser and only ever sent to Anthropic. */
+const KEY = 'claude-key';
+
+function renderKey() {
+  const known = !!localStorage.getItem(KEY);
+  for (const id of ['ask', 'claude-actions', 'live-label']) $(id).hidden = !known;
+  for (const id of ['key-form', 'key-hint']) $(id).hidden = known;
+}
+
+type Job = (client: Anthropic, search: Search) => Promise<unknown>;
+
+/** Runs a job with Claude and its own Stockfishes. */
+async function withClaude(engines: number, job: Job) {
+  let fail!: (error: Error) => void;
+  const failed = new Promise<never>((_, reject) => (fail = reject));
+  const pool = enginePool(engines, (message) => fail(new Error(`Engine error: ${message}`)));
+  try {
+    const apiKey = localStorage.getItem(KEY);
+    const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+    await Promise.race([job(client, pool.search), failed]);
+  } finally {
+    pool.stop();
+  }
+}
+
+const say = (text: string) => ($('claude-status').textContent = text);
+
+/** Runs one job at a time from the buttons, and shows how it goes. */
+async function fromButton(engines: number, job: Job) {
+  const buttons = $('claude-status').parentElement!.querySelectorAll('button');
+  const enable = (on: boolean) => buttons.forEach((button) => (button.disabled = !on));
+  enable(false);
+  try {
+    await withClaude(engines, job);
+    say('');
+  } catch (error) {
+    say((error as Error).message);
+  } finally {
+    enable(true);
+  }
+}
+
+/** Stops before Claude's text is saved to a game that it isn't about. */
+function checkStillHas(place: Pick<RoomState, 'startFen' | 'lines' | 'moves' | 'ply'>) {
+  if (!stillHas(state!, place))
+    throw new Error("Those moves are gone from the room, so Claude's text was dropped");
+}
+
+/** The most that `database.rules.json` lets a room store. */
+const MAX_FACTS = 200000;
+
+const annotateGame = () =>
+  fromButton(4, async (client, search) => {
+    const { startFen, lines } = state!;
+    const [moves] = lines;
+    if (!moves.length) throw new Error('There are no moves to annotate');
+    let checked = 0;
+    const counted: Search = async (...args) => {
+      const found = await search(...args);
+      say(`Stockfish has checked ${++checked} positions…`);
+      return found;
+    };
+    say('Stockfish is checking the game…');
+    const facts = await gameFacts(startFen, moves, counted);
+    if (facts.length > MAX_FACTS) throw new Error('This game is too long to annotate');
+    say('Claude is writing notes…');
+    const { story, comments } = await annotate(client, startFen, moves, facts);
+    checkStillHas({ startFen, lines, moves, ply: moves.length });
+    await link.annotate(
+      { facts, story },
+      comments,
+      Object.keys(state!.notes).filter((key) => state!.notes[key].comment),
+    );
+  });
+
+/** Asks Claude about the position on the board in `room`, and the move that led there. */
+async function askAbout(client: Anthropic, search: Search, room: RoomState, question: string) {
+  const { startFen, moves, ply, review, notes } = room;
+  const played = moves.slice(0, ply).map((uci) => parseUci(uci)!);
+  const before = positionAt(room, Math.max(0, ply - 1));
+  const last = played.at(-1);
+  const checkLine = (fen: string, sans: string[]) => lineFacts(fen, sans, search);
+  const facts = await checkLine(fenOf(before), last ? [makeSan(before, last)] : []);
+  const line = last ? makeSanVariation(positionAt(room, 0), played) : 'no moves yet';
+  const comment = notes[noteKey(fenOf(positionAt(room)))]?.comment;
+  return ask(
+    client,
+    review
+      ? `THE GAME\n\n${review.story}\n\n${review.facts}`
+      : `There is no analysis of a whole game. The board started from ${startFen}.`,
+    `ON THE BOARD\n\nMoves: ${line}\n${comment ? `Your note here: ${comment}\n` : ''}${facts}`,
+    question,
+    checkLine,
+  );
+}
+
+const lastSan = (room: RoomState) =>
+  makeSan(positionAt(room, room.ply - 1), parseUci(room.moves[room.ply - 1])!);
+
+const askQuestion = () =>
+  fromButton(2, async (client, search) => {
+    const room = state!;
+    const field = $<HTMLInputElement>('question');
+    const typed = field.value;
+    const question =
+      typed.trim() ||
+      (room.ply
+        ? `What about ${lastSan(room)}? What does it lead to?`
+        : 'What are the plans here?');
+    say('Claude is answering…');
+    const answer = await askAbout(client, search, room, question);
+    checkStillHas(room);
+    await link.answer(fenOf(positionAt(room)), {
+      ...answer,
+      text: `${question}\n${answer.text}`,
+    });
+    if (field.value === typed) field.value = '';
+  });
+
+const LIVE = 'claude-live';
+const isLive = () => !!localStorage.getItem(KEY) && !!localStorage.getItem(LIVE);
+let commenting: Promise<unknown> = Promise.resolve();
+
+/**
+ * Comments on the move just played if it was a big mistake. Moves wait their turn.
+ * ponytail: two people with this on both pay for the same comment. Claim the move in the room if
+ * that happens in practice.
+ */
+function watchMove(room: RoomState) {
+  const pos = positionAt(room);
+  const before = positionAt(room, room.ply - 1);
+  const key = noteKey(fenOf(pos));
+  const wanted = () => isLive() && stillHas(state!, room) && !state!.notes[key]?.comment;
+  const live = (text: string) => ($('live-status').textContent = text);
+  commenting = commenting.then(async () => {
+    if (!wanted()) return;
+    try {
+      await withClaude(2, async (client, search) => {
+        const [[was], [is]] = await Promise.all([search(before, 1, 1000), search(pos, 1, 1000)]);
+        const swung = is
+          ? isSwing(was.score, is.score, before.turn)
+          : !pos.isCheckmate() && isSwing(was.score, { cp: 0 }, before.turn);
+        if (!swung) return;
+        const san = lastSan(room);
+        live(`Claude is commenting on ${san}…`);
+        const comment = await askAbout(
+          client,
+          search,
+          room,
+          `${san} was a big mistake. In 1 to 3 short sentences, say what it allows or misses and what was better.`,
+        );
+        if (wanted()) await link.comment(fenOf(pos), comment);
+      });
+      live('');
+    } catch (error) {
+      live(`No comment on the last mistake: ${(error as Error).message}`);
+    }
+  });
+}
+
 const showStatus = () => status(connected ? `${people} in the room` : 'Connecting…');
 
 function openRoom(room: string) {
@@ -300,9 +472,11 @@ function openRoom(room: string) {
     room: (next) => {
       if (!next) return status('This room does not exist');
       if (state && fenOf(positionAt(state)) !== fenOf(positionAt(next))) inspected = undefined;
+      const played = state && isNewMove(state, next);
       state = next;
       showStatus();
       render();
+      if (played) watchMove(next);
     },
     people: (count) => {
       people = count;
@@ -348,7 +522,7 @@ function setUpControls(room: string) {
   $('forward').onclick = () => go(1);
   document.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLTextAreaElement) return;
-    if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
+    if (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox') return;
     if (e.key === 'ArrowLeft') go(-1);
     if (e.key === 'ArrowRight') go(1);
   });
@@ -377,9 +551,37 @@ function setUpControls(room: string) {
     });
   $<HTMLFormElement>('load').onsubmit = (e) => {
     e.preventDefault();
-    const pos = parsePosition($<HTMLInputElement>('fen').value.trim());
-    if (pos.isErr) return status('That FEN is not a valid position');
-    write(link.load(fenOf(pos.unwrap())));
+    const text = $<HTMLTextAreaElement>('game').value.trim();
+    const pos = parsePosition(text);
+    try {
+      write(
+        link.load(
+          pos.isOk ? { startFen: fenOf(pos.value), moves: '', line: 0, ply: 0 } : readPgn(text),
+        ),
+      );
+    } catch (error) {
+      status(`Not loaded: ${(error as Error).message}`);
+    }
+  };
+  renderKey();
+  $<HTMLFormElement>('key-form').onsubmit = (e) => {
+    e.preventDefault();
+    localStorage.setItem(KEY, $<HTMLInputElement>('key').value.trim());
+    $<HTMLInputElement>('key').value = '';
+    renderKey();
+  };
+  $('forget-key').onclick = () => {
+    localStorage.removeItem(KEY);
+    renderKey();
+  };
+  $('annotate').onclick = annotateGame;
+  const live = $<HTMLInputElement>('live');
+  live.checked = !!localStorage.getItem(LIVE);
+  live.onchange = () =>
+    live.checked ? localStorage.setItem(LIVE, 'on') : localStorage.removeItem(LIVE);
+  $<HTMLFormElement>('ask').onsubmit = (e) => {
+    e.preventDefault();
+    if (state) askQuestion();
   };
   const address = `${location.origin}/#${room}`;
   $<HTMLInputElement>('room-link').value = address;

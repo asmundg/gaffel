@@ -11,6 +11,7 @@
     "test": "firebase emulators:exec --only database --project demo-gaffel 'node --test test/*.test.ts'"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
     "@lichess-org/chessground": "^10.5.0",
     "chessops": "^0.15.2",
     "firebase": "^13.5.1"
