@@ -90,6 +90,19 @@ test('rooms hold nothing but a game, layers, notes and a review', async () => {
   await assertFails(remove(ref(db, `${ROOM}/game`)));
 });
 
+test('people can point at a square in rooms that exist', async () => {
+  const pointer = 'pointers/abcdefghijklmnopqrstuv';
+  const e4 = { fen: game.startFen, square: 'e4' };
+  await assertSucceeds(set(ref(db, pointer), e4));
+  await assertSucceeds(get(ref(db, pointer)));
+  await assertSucceeds(remove(ref(db, pointer)));
+  await assertFails(set(ref(db, pointer), { ...e4, square: 'e9' }));
+  await assertFails(set(ref(db, pointer), { ...e4, fen: 'x'.repeat(121) }));
+  await assertFails(set(ref(db, pointer), { ...e4, other: 'x' }));
+  await assertFails(set(ref(db, 'pointers/bbbbbbbbbbbbbbbbbbbbbb'), e4));
+  await assertFails(get(ref(db, 'pointers')));
+});
+
 test('people can be counted in rooms that exist', async () => {
   await assertSucceeds(set(ref(db, `${PEOPLE}/a`), true));
   await assertFails(set(ref(db, `${PEOPLE}/b`), 'junk'));
